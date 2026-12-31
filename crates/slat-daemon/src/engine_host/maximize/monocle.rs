@@ -89,7 +89,7 @@ where
                 };
             }
         };
-        if slat_domain::is_non_standard_window(&live)
+        if slat_platform_api::legacy::is_non_standard_window(&live)
             || !live.is_layout_writable_ignoring_on_screen()
         {
             return EngineCommandResult::Maximized {
@@ -106,7 +106,10 @@ where
 
     /// End the active maximize on a second Alt+Enter press. A deferred restore
     /// stays on the lifecycle queue and retries on reconcile.
-    fn exit_maximize_on_press(&mut self, space: slat_domain::SpaceId) -> EngineCommandResult {
+    fn exit_maximize_on_press(
+        &mut self,
+        space: slat_platform_api::legacy::SpaceId,
+    ) -> EngineCommandResult {
         match self.exit_maximize_in_space(space) {
             MaximizeExitAttempt::Exited | MaximizeExitAttempt::NothingToExit => {
                 self.maximize_exits.pending_spaces.remove(&space);
@@ -138,7 +141,7 @@ where
     /// visible Space; every other focus fact keeps the layout frozen.
     pub(in crate::engine_host) fn evaluate_maximize_for_space(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
     ) {
         if !self.desktop_io_enabled
             || !self.facts.effective_tiling_enabled()
@@ -149,18 +152,18 @@ where
         if self.space_is_visible(space) != Some(true) {
             return;
         }
-        match slat_domain::monocle_decision(
+        match slat_platform_api::legacy::monocle_decision(
             self.spaces
                 .maximize_for_space(space)
                 .map(|state| state.target),
             self.maximize_focus_fact(space),
         ) {
-            slat_domain::MonocleDecision::Restore => {
+            slat_platform_api::legacy::MonocleDecision::Restore => {
                 // The focus itself caused this exit, so do not take focus back
                 // from the window the user just chose.
                 self.exit_maximize_in_space_with_focus(space, false);
             }
-            slat_domain::MonocleDecision::Keep => {}
+            slat_platform_api::legacy::MonocleDecision::Keep => {}
         }
     }
 
@@ -188,8 +191,8 @@ where
                     self.active_surface(window_id)
                         .and_then(|surface| self.desktop.live_window(surface).ok().flatten())
                         .is_some_and(|live| {
-                            slat_domain::maximize_window_disposition(&live)
-                                == slat_domain::MaximizeWindowDisposition::Park
+                            slat_platform_api::legacy::maximize_window_disposition(&live)
+                                == slat_platform_api::legacy::MaximizeWindowDisposition::Park
                         })
                 });
             if !target_lost && !new_chain_window {
@@ -210,8 +213,11 @@ where
     }
 
     /// Classify the focus event trace against the Space being evaluated.
-    fn maximize_focus_fact(&self, space: slat_domain::SpaceId) -> slat_domain::MonocleFocusFact {
-        use slat_domain::MonocleFocusFact;
+    fn maximize_focus_fact(
+        &self,
+        space: slat_platform_api::legacy::SpaceId,
+    ) -> slat_platform_api::legacy::MonocleFocusFact {
+        use slat_platform_api::legacy::MonocleFocusFact;
         // No readable focus window is a missing fact, not a change: freezing
         // is the only fail-closed answer (ADR-0032 constraint 3).
         let Some(focused) = self.focus_event() else {
@@ -231,7 +237,7 @@ where
             Ok(Some(live)) => live,
             Ok(None) | Err(_) => return MonocleFocusFact::Unknown,
         };
-        if slat_domain::is_non_standard_window(&live) {
+        if slat_platform_api::legacy::is_non_standard_window(&live) {
             return MonocleFocusFact::NonStandard;
         }
         match self.spaces.window_space(focused) {
@@ -248,7 +254,11 @@ where
     /// Maximize one explicit target of `space`. Returns whether the transient
     /// record was started. Every failure reports through window diagnostics
     /// and leaves the Space without a target.
-    fn enter_maximize_for(&mut self, space: slat_domain::SpaceId, target: LogicalWindowId) -> bool {
+    fn enter_maximize_for(
+        &mut self,
+        space: slat_platform_api::legacy::SpaceId,
+        target: LogicalWindowId,
+    ) -> bool {
         let Some(target_surface) = self.active_surface(target) else {
             return false;
         };
@@ -296,8 +306,8 @@ where
                 .active_surface(*window_id)
                 .and_then(|surface| self.desktop.live_window(surface).ok().flatten());
             if live.as_ref().is_some_and(|live| {
-                slat_domain::maximize_window_disposition(live)
-                    == slat_domain::MaximizeWindowDisposition::LeaveVisible
+                slat_platform_api::legacy::maximize_window_disposition(live)
+                    == slat_platform_api::legacy::MaximizeWindowDisposition::LeaveVisible
             }) {
                 continue;
             }
@@ -357,14 +367,14 @@ where
             }
             EngineCommand::Insert { .. } | EngineCommand::InsertFocused(_) => {
                 EngineCommandResult::Inserted {
-                    outcome: Err(slat_domain::WindowInsertError::Busy),
+                    outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
                 }
             }
             EngineCommand::SetSlotProfileRatio { .. }
             | EngineCommand::AdjustLayoutRatio(_)
             | EngineCommand::ResetSlotProfile
             | EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
-                outcome: slat_domain::SlotProfileEditOutcome::Busy,
+                outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
             },
             _ => return None,
         })
@@ -374,7 +384,7 @@ where
     /// `space`, from the Space's own tree.
     fn container_frame_in_space(
         &self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         window_id: LogicalWindowId,
         display: &DisplayInfo,
     ) -> Option<Rect> {
@@ -386,7 +396,7 @@ where
     }
 
     /// The display whose current Space is `space`, else the active display.
-    fn display_for_space(&self, space: slat_domain::SpaceId) -> Option<DisplayInfo> {
+    fn display_for_space(&self, space: slat_platform_api::legacy::SpaceId) -> Option<DisplayInfo> {
         let displays = self.desktop.displays().ok()?;
         displays
             .iter()

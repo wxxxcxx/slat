@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
@@ -260,7 +260,7 @@ fn dump_says_the_display_inventory_is_unreadable() {
     );
     assert!(
         diagnostics.0.borrow().iter().any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message == "dump display inventory unreadable"
         }),
         "the dump records why the display list is empty"
@@ -319,7 +319,7 @@ fn dump_reports_unknown_visibility_when_space_membership_is_unreadable() {
     );
     assert!(
         diagnostics.0.borrow().iter().any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message == "dump window Space membership unreadable"
         }),
         "the dump records why visibility is unknown"
@@ -339,7 +339,7 @@ fn dump_snapshot_marks_parked_windows_with_offscreen_coordinates() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     world.borrow_mut().live_read_ids.clear();
@@ -380,7 +380,7 @@ fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -393,7 +393,7 @@ fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes
         .iter()
         .find(|window| window.window_id == 1)
         .expect("the maximized target is dumped");
-    let expected = slat_domain::maximize_target_rect(
+    let expected = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,

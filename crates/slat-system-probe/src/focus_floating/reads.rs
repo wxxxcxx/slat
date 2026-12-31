@@ -22,7 +22,7 @@ pub(crate) fn probe_space(desktop: &SystemDesktop) -> Result<SpaceId, ProbeFailu
 
 /// The current Space of the active display, from an already-read inventory.
 pub(crate) fn active_display_space(
-    displays: &[slat_domain::DisplayInfo],
+    displays: &[slat_platform_api::legacy::DisplayInfo],
 ) -> Result<SpaceId, String> {
     let display = displays
         .iter()
@@ -154,7 +154,7 @@ pub(crate) fn windows_under_point_in_order(windows: &[Window], point: Point) -> 
         .filter(|window| {
             window
                 .cg_bounds
-                .is_some_and(|bounds| slat_domain::contains_point(bounds, point))
+                .is_some_and(|bounds| slat_platform_api::legacy::contains_point(bounds, point))
         })
         .map(|window| window.id)
         .collect()
@@ -322,7 +322,7 @@ pub(super) fn live_window_facts(
     desktop: &(impl FrameInventory + LiveAxReading),
     window_id: WindowId,
     label: &str,
-) -> Result<slat_domain::LiveWindow, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::LiveWindow, ProbeFailure> {
     let read = read_live_window_fact(desktop, window_id).map_err(|error| {
         ProbeFailure::Failed(format!(
             "{label}: WindowServer inventory unreadable: {error}"
@@ -351,7 +351,7 @@ pub(crate) fn wait_for_live_fact(
     window_id: WindowId,
     label: &str,
     attempts: usize,
-    holds: impl Fn(&slat_domain::LiveWindow) -> bool,
+    holds: impl Fn(&slat_platform_api::legacy::LiveWindow) -> bool,
 ) -> Result<(), ProbeFailure> {
     let mut last = ProbeFailure::Failed(format!("{label}: no read completed"));
     for attempt in 0..attempts {

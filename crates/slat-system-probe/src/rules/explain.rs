@@ -34,7 +34,7 @@ pub(super) fn control_helper_window(root: &Path, request: &str) -> Result<(), Pr
 pub(super) fn helper_live_window(
     desktop: &SystemDesktop,
     window_id: WindowId,
-) -> Result<Option<slat_domain::LiveWindow>, ProbeFailure> {
+) -> Result<Option<slat_platform_api::legacy::LiveWindow>, ProbeFailure> {
     let fact = read_live_window_fact(desktop, window_id)
         .map_err(|error| ProbeFailure::Failed(format!("window #{} facts: {error}", window_id.0)))?;
     Ok(fact.facts().cloned())

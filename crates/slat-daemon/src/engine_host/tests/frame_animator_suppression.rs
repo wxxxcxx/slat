@@ -5,7 +5,7 @@
 
 use super::frame_animator::{animated_host, rect};
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 use std::time::{Duration, Instant};
 
 fn park_unpark_writes(world: &Rc<RefCell<TestWorld>>) -> Vec<(WindowId, String)> {

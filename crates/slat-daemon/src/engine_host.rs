@@ -72,7 +72,8 @@ use crate::profile_store::SlotProfileStore;
 use crate::standin_host::{StandInHost, StandInHostPort, StandInPresenterBridge, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
-use slat_domain::{
+use slat_engine::{ReconcileGate, ReconcileScheduler};
+use slat_platform_api::legacy::{
     BackdropCandidates, BackdropPresentationSpec, CloseWindowOutcome, ContainerId,
     ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
@@ -91,7 +92,6 @@ use slat_domain::{
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,
 };
-use slat_engine::{ReconcileGate, ReconcileScheduler};
 use space::SpaceSwitchSequencer;
 use standins::SessionPoll;
 use std::cell::RefCell;
@@ -202,7 +202,7 @@ where
     /// animation. The interrupt extension (ticket 06) lets an external fact
     /// resolve a running flight; the stateless strategy keeps its no-op
     /// default.
-    presentation: Box<dyn slat_domain::InterruptibleLayoutPresentation>,
+    presentation: Box<dyn slat_platform_api::legacy::InterruptibleLayoutPresentation>,
     /// The layout-transition timeline this host runs, resolved once from
     /// `layoutTransitionDurationMs` / `layoutTransitionAnimation` at
     /// construction (ADR-0046 §2). A disabled configuration resolves to
@@ -247,7 +247,7 @@ where
     /// The pointer coordinate the last completed overlay reveal probe read.
     /// Together with `overlay_reveal_probe_dirty` it short-circuits ticks that
     /// would otherwise re-run WindowServer IPC with identical inputs.
-    last_overlay_reveal_pointer: Option<slat_domain::Point>,
+    last_overlay_reveal_pointer: Option<slat_platform_api::legacy::Point>,
     /// Whether a layout, stack, sync or context change invalidated the last
     /// overlay reveal probe. Starts dirty so the first tick always probes.
     overlay_reveal_probe_dirty: bool,
@@ -289,9 +289,9 @@ where
     /// Last readable live window facts per surface, the cache the snapshot
     /// gate measures binding constraints against and the WorldFacts builder
     /// consumes.
-    world_live: BTreeMap<SurfaceId, slat_domain::LiveWindow>,
+    world_live: BTreeMap<SurfaceId, slat_platform_api::legacy::LiveWindow>,
     /// Binding window limits that were accepted by `core.apply_facts`.
-    world_constraints: BTreeMap<SurfaceId, slat_domain::WindowLimits>,
+    world_constraints: BTreeMap<SurfaceId, slat_platform_api::legacy::WindowLimits>,
     /// Cached display/Space topology for the WorldFacts snapshot.
     world_displays: Vec<slat_core::DisplaySpaces>,
     /// Last `Effect::Place` frames emitted by core, keyed by logical id.
@@ -386,5 +386,5 @@ pub(super) fn restore_settle_delay() -> std::time::Duration {
 
 #[cfg(not(test))]
 pub(super) fn restore_settle_delay() -> std::time::Duration {
-    slat_domain::RESTORE_SETTLE
+    slat_platform_api::legacy::RESTORE_SETTLE
 }

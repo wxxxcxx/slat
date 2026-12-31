@@ -1,7 +1,7 @@
 //! Space switch refusals and unreadable display/Space inventories.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn unreadable_displays_hide_every_space_backdrop_without_writing() {
@@ -65,7 +65,10 @@ fn repeated_pointer_space_refusals_collapse_into_one_notice_per_space_entry() {
         .filter(|event| event.message == "pointer click refused across a Space boundary")
         .collect::<Vec<_>>();
     assert_eq!(refusals.len(), 1, "{events:?}");
-    assert_eq!(refusals[0].level, slat_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        refusals[0].level,
+        slat_platform_api::legacy::DiagnosticLevel::Notice
+    );
     assert_eq!(
         refusals[0].fields.get("window").map(String::as_str),
         Some("1")
@@ -81,10 +84,9 @@ fn repeated_pointer_space_refusals_collapse_into_one_notice_per_space_entry() {
         "the single line carries how many refusals it absorbed"
     );
     assert!(
-        !events
-            .iter()
-            .any(|event| event.level == slat_domain::DiagnosticLevel::Error
-                && event.message.contains("Space boundary")),
+        !events.iter().any(|event| event.level
+            == slat_platform_api::legacy::DiagnosticLevel::Error
+            && event.message.contains("Space boundary")),
         "an expected cross-Space click is never an Error: {events:?}"
     );
 
@@ -128,7 +130,10 @@ fn an_unreadable_pointer_space_guard_still_reports_an_error() {
         .filter(|event| event.message == "activation refused across a Space boundary")
         .collect::<Vec<_>>();
     assert_eq!(refusals.len(), 1, "{events:?}");
-    assert_eq!(refusals[0].level, slat_domain::DiagnosticLevel::Error);
+    assert_eq!(
+        refusals[0].level,
+        slat_platform_api::legacy::DiagnosticLevel::Error
+    );
     assert!(
         !events
             .iter()
@@ -166,7 +171,10 @@ fn an_unreadable_pointer_space_still_reports_an_error() {
         .filter(|event| event.message == "activation refused across a Space boundary")
         .collect::<Vec<_>>();
     assert_eq!(refusals.len(), 1, "{events:?}");
-    assert_eq!(refusals[0].level, slat_domain::DiagnosticLevel::Error);
+    assert_eq!(
+        refusals[0].level,
+        slat_platform_api::legacy::DiagnosticLevel::Error
+    );
 }
 
 #[test]
@@ -184,7 +192,7 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
         world.borrow_mut().switch_space_outcome = outcome;
 
         assert_eq!(
-            host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+            host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
             SpaceSwitchCommandOutcome::from(outcome)
         );
         assert_eq!(host.spaces.current_space(), current_space);
@@ -198,7 +206,10 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
             .skip(reported)
             .find(|event| event.message == "Space switch failed")
             .expect("a failed Space switch leaves a diagnostic");
-        assert_eq!(failure.level, slat_domain::DiagnosticLevel::Error);
+        assert_eq!(
+            failure.level,
+            slat_platform_api::legacy::DiagnosticLevel::Error
+        );
         assert_eq!(
             failure.fields.get("outcome"),
             Some(&outcome.as_str().to_string())
@@ -219,10 +230,15 @@ fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
     system_focused(&world, Some(WindowId(1)));
     host.note_focus_event(Some(WindowId(1)));
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Unsupported);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Unsupported
+    );
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
         before
@@ -299,12 +315,12 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
     );
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     host.sync_visible_spaces(true);
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(7))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(7))),
         SpaceSwitchCommandOutcome::Switched
     );
     // The switched-back read: WindowServer already lists both windows as
@@ -380,7 +396,7 @@ fn an_unreadable_display_space_inventory_defers_the_index_resolution() {
         .push(scripted_window(2));
     desktop.state().borrow_mut().displays[0].spaces = None;
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Deferred),
@@ -406,7 +422,7 @@ fn an_unreadable_display_space_inventory_defers_the_index_resolution() {
             kind: SpaceType::UserDesktop,
         },
     ]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))]
@@ -440,7 +456,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
         .push(scripted_window(2));
     desktop.state().borrow_mut().displays[0].spaces = None;
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     let decision = host.rule_ledgers.decisions.get(LogicalWindowId(2)).unwrap();
     assert_eq!(decision.application(), Some(RuleApplication::Deferred));
     assert!(
@@ -463,7 +479,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
             kind: SpaceType::UserDesktop,
         },
     ]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.rule_ledgers
             .decisions

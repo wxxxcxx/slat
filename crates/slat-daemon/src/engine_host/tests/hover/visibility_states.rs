@@ -1,7 +1,7 @@
 //! The control cluster's visibility and colour matrix: hover, focus, rest.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The last control presentation the engine handed to the platform.
 fn last_presentation(standins: &RecordingEngineStandIns) -> StandInControlsPresentation {

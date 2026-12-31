@@ -16,8 +16,8 @@ pub(super) fn read_window_frame(
 pub(super) fn restore_probe_window(
     desktop: &SystemDesktop,
     window_id: WindowId,
-    source_space: slat_domain::SpaceId,
-    source_display: &slat_domain::DisplayInfo,
+    source_space: slat_platform_api::legacy::SpaceId,
+    source_display: &slat_platform_api::legacy::DisplayInfo,
     source_frame: Rect,
 ) -> Result<(), ProbeFailure> {
     let mut failures = Vec::new();
@@ -31,16 +31,16 @@ pub(super) fn restore_probe_window(
     };
     if !membership_restored {
         match desktop.move_windows_to_space(&[window_id], source_space) {
-            slat_domain::WindowSpaceMoveOutcome::Dispatched
-            | slat_domain::WindowSpaceMoveOutcome::Indeterminate => {
+            slat_platform_api::legacy::WindowSpaceMoveOutcome::Dispatched
+            | slat_platform_api::legacy::WindowSpaceMoveOutcome::Indeterminate => {
                 if let Err(error) =
                     wait_for_exact_window_space(desktop, window_id, source_space, "cleanup")
                 {
                     failures.push(error);
                 }
             }
-            slat_domain::WindowSpaceMoveOutcome::Unsupported
-            | slat_domain::WindowSpaceMoveOutcome::Failed => {
+            slat_platform_api::legacy::WindowSpaceMoveOutcome::Unsupported
+            | slat_platform_api::legacy::WindowSpaceMoveOutcome::Failed => {
                 failures.push("move window back to source Space failed".into());
             }
         }
@@ -48,16 +48,17 @@ pub(super) fn restore_probe_window(
     match desktop.switch_space(
         source_space,
         &source_display.id,
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     ) {
         // The probe never arms the override slot, so a readback cannot be
         // interrupted; the arm exists for exhaustiveness only.
-        slat_domain::SpaceSwitchOutcome::Switched
-        | slat_domain::SpaceSwitchOutcome::Noop
-        | slat_domain::SpaceSwitchOutcome::Superseded => {}
-        slat_domain::SpaceSwitchOutcome::Unsupported | slat_domain::SpaceSwitchOutcome::Failed => {
+        slat_platform_api::legacy::SpaceSwitchOutcome::Switched
+        | slat_platform_api::legacy::SpaceSwitchOutcome::Noop
+        | slat_platform_api::legacy::SpaceSwitchOutcome::Superseded => {}
+        slat_platform_api::legacy::SpaceSwitchOutcome::Unsupported
+        | slat_platform_api::legacy::SpaceSwitchOutcome::Failed => {
             failures.push("switch to source Space failed".into());
         }
     }
@@ -105,7 +106,7 @@ pub(super) fn wait_for_window_frame(
 pub(super) fn wait_for_exact_window_space(
     desktop: &SystemDesktop,
     window_id: WindowId,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     label: &str,
 ) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -138,16 +139,16 @@ pub(super) fn rpc_window_id_is(value: &serde_json::Value, expected: WindowId) ->
 }
 
 pub(super) fn display_move_directions(
-    displays: &[slat_domain::DisplayInfo],
-    source: &slat_domain::DisplayId,
-    target: &slat_domain::DisplayId,
+    displays: &[slat_platform_api::legacy::DisplayInfo],
+    source: &slat_platform_api::legacy::DisplayId,
+    target: &slat_platform_api::legacy::DisplayId,
 ) -> Option<(FocusDirection, FocusDirection)> {
     let direction_to = DISPLAY_DIRECTIONS.into_iter().find(|direction| {
-        slat_domain::adjacent_display(displays, source, *direction)
+        slat_platform_api::legacy::adjacent_display(displays, source, *direction)
             .is_some_and(|display| &display.id == target)
     })?;
     let direction_back = DISPLAY_DIRECTIONS.into_iter().find(|direction| {
-        slat_domain::adjacent_display(displays, target, *direction)
+        slat_platform_api::legacy::adjacent_display(displays, target, *direction)
             .is_some_and(|display| &display.id == source)
     })?;
     Some((direction_to, direction_back))

@@ -1,9 +1,9 @@
 use super::readback::order_by_x;
 use crate::accessibility;
 use crate::cg;
-use crate::legacy::{ProcessId, ReadError};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType};
+use slat_platform_api::legacy::{ProcessId, ReadError};
 use std::ptr::NonNull;
 
 const MAX_AX_DEPTH: usize = 12;

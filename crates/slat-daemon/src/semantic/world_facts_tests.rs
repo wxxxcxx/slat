@@ -4,7 +4,7 @@
 use super::tests::{RecordingStandIns, display_info, live_window, zero_padding_config};
 use super::{SemanticExecutionContext, SemanticTilingPipeline};
 use slat_core::{DisplayId, ProcessId, Rect, SpaceId, WindowId};
-use slat_domain::{InstantPresentation, WindowLimits};
+use slat_platform_api::legacy::{InstantPresentation, WindowLimits};
 use slat_testkit::{RecordingDiagnostics, ScriptedDesktop, ScriptedWindowWriter};
 use std::time::Instant;
 

@@ -11,7 +11,7 @@ use crate::restore_probes::{
     wait_for_live_socket, wait_for_log_stage,
 };
 use crate::*;
-use slat_domain::WindowSpaceMoveOutcome;
+use slat_platform_api::legacy::WindowSpaceMoveOutcome;
 
 // The helper's three default windows already exist before the daemon starts,
 // which is exactly what `adoptExisting` needs. Reusing them keeps the managed

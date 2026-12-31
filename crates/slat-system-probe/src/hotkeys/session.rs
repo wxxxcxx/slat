@@ -1,6 +1,8 @@
 use super::daemon::probe_daemon_only_hotkeys;
 use crate::*;
-use slat_domain::{FocusCommand, FocusDirection, HotkeyCommand, SpaceStep, SpaceTarget};
+use slat_platform_api::legacy::{
+    FocusCommand, FocusDirection, HotkeyCommand, SpaceStep, SpaceTarget,
+};
 
 static ALL_HOTKEYS_PROBE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -269,14 +271,14 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
     for slot in 1..=9 {
         bind(
             &format!("alt+{slot}"),
-            HotkeyCommand::SwitchSpace(SpaceTarget::Id(slat_domain::SpaceId(slot))),
+            HotkeyCommand::SwitchSpace(SpaceTarget::Id(slat_platform_api::legacy::SpaceId(slot))),
         );
     }
     for slot in 1..=9 {
         bind(
             &format!("alt+shift+{slot}"),
             HotkeyCommand::MoveContainerToSpace {
-                target: SpaceTarget::Id(slat_domain::SpaceId(slot)),
+                target: SpaceTarget::Id(slat_platform_api::legacy::SpaceId(slot)),
                 follow: false,
             },
         );
@@ -289,7 +291,9 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
     ] {
         bind(
             chord,
-            HotkeyCommand::FocusDisplay(slat_domain::DisplayTarget::Direction(direction)),
+            HotkeyCommand::FocusDisplay(slat_platform_api::legacy::DisplayTarget::Direction(
+                direction,
+            )),
         );
     }
     for (chord, direction) in [
@@ -301,7 +305,7 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
         bind(
             chord,
             HotkeyCommand::MoveContainerToDisplay {
-                target: slat_domain::DisplayTarget::Direction(direction),
+                target: slat_platform_api::legacy::DisplayTarget::Direction(direction),
                 follow: false,
             },
         );

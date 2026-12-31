@@ -1,12 +1,12 @@
 use super::gap_reporter::EnumerationGapReporter;
 use crate::accessibility;
 use crate::appkit;
-use crate::legacy::{
+use crate::skylight;
+use crate::window_snapshot::{InvalidationScope, WindowSnapshot, WindowSnapshotCache};
+use slat_platform_api::legacy::{
     DiagnosticsReporting, LiveWindow, ProcessId, ReadError, Window, WindowFilterOptions, WindowId,
     WindowLimits,
 };
-use crate::skylight;
-use crate::window_snapshot::{InvalidationScope, WindowSnapshot, WindowSnapshotCache};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 

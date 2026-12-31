@@ -2,7 +2,7 @@ use super::super::request_for_binding;
 use super::support::{
     binding, directional_hotkey_params, focus_params, layout_insert_params, params,
 };
-use slat_domain::KeyChord;
+use slat_platform_api::legacy::KeyChord;
 
 #[test]
 fn toml_configuration_reaches_the_canonical_command_request() {

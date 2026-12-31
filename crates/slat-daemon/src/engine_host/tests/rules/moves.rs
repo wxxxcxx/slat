@@ -1,7 +1,7 @@
 //! Rule-driven moves and inserts into a Space or slot, and how they give up.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_space() {
@@ -47,12 +47,12 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
     );
 
     // The rule dispatches to Space #8; the platform then reports it.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     world
         .borrow_mut()
         .spaces
         .insert(WindowId(1), vec![SpaceId(8)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.rule_ledgers
             .decisions
@@ -82,8 +82,8 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
             .spaces
             .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         standins.events.borrow().as_slice(),
@@ -112,7 +112,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     let view = host.spaces.current_view().unwrap();
     assert_eq!(
@@ -148,7 +148,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.spaces
             .current_view()
@@ -189,7 +189,7 @@ fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
         .borrow_mut()
         .windows
         .push(scripted_window(3));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 2);
 
     // The platform reports the target Space; WindowServer also clears
@@ -208,7 +208,7 @@ fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
     for window in &mut desktop.state().borrow_mut().windows {
         window.window.is_on_screen = false;
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -250,7 +250,7 @@ fn a_user_move_during_a_pending_rule_move_wins_and_the_rule_gives_up() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
@@ -263,7 +263,7 @@ fn a_user_move_during_a_pending_rule_move_wins_and_the_rule_gives_up() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(9)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -297,14 +297,14 @@ fn a_layer_switch_during_a_pending_move_wins_and_the_rule_gives_up() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(managed_layers(&host, WindowId(2)).0);
 
     // The user switches the window to floating while the rule waits for
     // readback. The container the move started from no longer exists.
     host.spaces
         .set_rule_class_override(LogicalWindowId(2), WindowClass::Floating);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -343,7 +343,7 @@ fn a_rule_space_id_that_no_display_lists_fails_instead_of_guessing() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -397,7 +397,7 @@ fn a_cross_display_rule_move_fails_with_the_multi_display_ticket_reference() {
         name: "Second".into(),
         is_active: false,
     });
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -433,7 +433,7 @@ fn a_deferred_window_that_becomes_writable_in_the_rule_target_space_is_applied()
     // container and the setup itself never dispatches the rule's move.
     let mut host = host_with_scripted_rules(scenario, RuleSet::empty());
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(1)), (true, false));
     host.set_rule_set(startup_rule_set(vec![rule]));
 
@@ -512,7 +512,7 @@ fn a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds() {
     let (mut host, world, diagnostics) = rule_move_two_space_world(&standins);
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     world
         .borrow_mut()
         .spaces
@@ -521,7 +521,7 @@ fn a_cross_space_move_reuses_the_presented_standin_when_direct_move_succeeds() {
         .borrow_mut()
         .spaces
         .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         standins.space_move_calls.borrow().as_slice(),
@@ -557,7 +557,7 @@ fn a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails()
     let (mut host, world, _diagnostics) = rule_move_two_space_world(&standins);
     host.start();
     host.spaces.ensure_space(SpaceId(8));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     world
         .borrow_mut()
         .spaces
@@ -566,7 +566,7 @@ fn a_cross_space_move_falls_back_to_retire_and_pending_rebuild_when_move_fails()
         .borrow_mut()
         .spaces
         .insert(standin_window_number(LogicalWindowId(1)), vec![SpaceId(8)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         standins.space_move_calls.borrow().as_slice(),

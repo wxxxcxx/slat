@@ -1,6 +1,6 @@
 use super::hook::{DELAYED_STDOUT_READER_MARKER, DelayedStdoutReaderHookGuard};
 use super::supervise_command;
-use crate::legacy::WindowSpaceMoveOutcome;
+use slat_platform_api::legacy::WindowSpaceMoveOutcome;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;

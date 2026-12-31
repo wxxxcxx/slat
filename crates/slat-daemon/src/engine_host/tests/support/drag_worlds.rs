@@ -2,7 +2,7 @@
 //! the stand-in click target, and the refused-click checks.
 
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// A host whose only stand-in covers `rect`, with the two-window drag tree
 /// imported and the frame-zero activation log cleared. `displays_override` is
@@ -62,7 +62,7 @@ pub(crate) fn click_pointer_at(
     world.borrow_mut().pointer = point;
     world.borrow_mut().hit_test_order.clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -141,7 +141,7 @@ pub(crate) fn native_press_mouse_down(
     point: Point,
 ) {
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
         point,
     });

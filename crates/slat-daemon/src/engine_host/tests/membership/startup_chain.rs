@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
@@ -22,10 +22,10 @@ fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
         host.spaces.current_view().unwrap().slot_profile().ratio(0),
-        slat_domain::DEFAULT_SLOT_RATIO
+        slat_platform_api::legacy::DEFAULT_SLOT_RATIO
     );
     assert!(diagnostics.events().borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "slot profile store invalid; using defaults"
     }));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -273,7 +273,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
 
     // A real seeded Space is laid out next; the fixed window must receive no
     // write, and the chain must not shrink when classification reads it.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces

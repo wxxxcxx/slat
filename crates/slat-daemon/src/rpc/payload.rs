@@ -2,15 +2,17 @@ use crate::engine_host::DirectionalHotkeyOutcome;
 use serde_json::{Value, json};
 use slat_ipc::RPCResponse;
 
-pub(crate) fn profile_outcome_payload(outcome: slat_domain::SlotProfileEditOutcome) -> Value {
+pub(crate) fn profile_outcome_payload(
+    outcome: slat_platform_api::legacy::SlotProfileEditOutcome,
+) -> Value {
     match outcome {
-        slat_domain::SlotProfileEditOutcome::Applied => json!({"status": "applied"}),
+        slat_platform_api::legacy::SlotProfileEditOutcome::Applied => json!({"status": "applied"}),
         _ => json!({"outcome": outcome.as_str()}),
     }
 }
 
 pub(crate) fn insert_outcome_payload(
-    outcome: Result<usize, slat_domain::WindowInsertError>,
+    outcome: Result<usize, slat_platform_api::legacy::WindowInsertError>,
 ) -> Value {
     match outcome {
         Ok(slot) => json!({"status": "inserted", "slot": slot}),
@@ -54,17 +56,19 @@ pub(crate) fn directional_hotkey_response(
     }
 }
 
-pub(crate) fn swap_outcome_payload(outcome: slat_domain::ContainerSwapOutcome) -> Value {
+pub(crate) fn swap_outcome_payload(
+    outcome: slat_platform_api::legacy::ContainerSwapOutcome,
+) -> Value {
     match outcome {
-        slat_domain::ContainerSwapOutcome::Swapped {
+        slat_platform_api::legacy::ContainerSwapOutcome::Swapped {
             container_a,
             container_b,
         } => json!({
             "status": "swapped",
-            "containerA": slat_domain::ContainerId::tiling(container_a).to_string(),
-            "containerB": slat_domain::ContainerId::tiling(container_b).to_string(),
+            "containerA": slat_platform_api::legacy::ContainerId::tiling(container_a).to_string(),
+            "containerB": slat_platform_api::legacy::ContainerId::tiling(container_b).to_string(),
         }),
-        slat_domain::ContainerSwapOutcome::Rejected(rejection) => {
+        slat_platform_api::legacy::ContainerSwapOutcome::Rejected(rejection) => {
             json!({"outcome": rejection.as_str()})
         }
     }

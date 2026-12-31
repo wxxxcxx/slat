@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn floating_raise_is_bottom_to_top_and_active_float_is_activated() {
@@ -57,10 +57,15 @@ fn moving_a_floating_container_to_another_space_keeps_it_floating() {
     system_focused(&world, Some(WindowId(9)));
     host.note_focus_event(Some(WindowId(9)));
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert!(
         !current_view(&host.spaces)
             .floating_layer()
@@ -96,12 +101,12 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
         host.spaces.move_container_to_space(
             SpaceId(7),
             SpaceId(8),
-            slat_domain::ContainerId::floating(LogicalWindowId(9)),
+            slat_platform_api::legacy::ContainerId::floating(LogicalWindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
             FocusOwner::None,
         ),
-        slat_domain::ContainerSpaceMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved
     );
     world
         .borrow_mut()
@@ -139,12 +144,12 @@ fn returning_to_a_space_restores_its_floating_focus() {
     );
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     let activated_before_return = world.borrow().activated.len();
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(7))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(7))),
         SpaceSwitchCommandOutcome::Switched
     );
 
@@ -204,12 +209,12 @@ fn floating_focus_rejects_display_move_without_side_effects() {
     let floating_order_before = current_view(&host.spaces).floating_layer().order().to_vec();
 
     for target in [
-        slat_domain::DisplayTarget::Direction(FocusDirection::Right),
-        slat_domain::DisplayTarget::Id(DisplayId("right".into())),
+        slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
+        slat_platform_api::legacy::DisplayTarget::Id(DisplayId("right".into())),
     ] {
         assert_eq!(
             host.move_focused_container_to_display(target, true),
-            slat_domain::ContainerMoveOutcome::RequiresTilingContainer
+            slat_platform_api::legacy::ContainerMoveOutcome::RequiresTilingContainer
         );
     }
 

@@ -9,7 +9,7 @@ where
 {
     pub(in crate::engine_host) fn is_vanished_surface(
         &self,
-        surface: slat_domain::SurfaceId,
+        surface: slat_platform_api::legacy::SurfaceId,
     ) -> bool {
         self.vanished_surfaces.contains_key(&surface)
     }
@@ -241,7 +241,7 @@ where
     /// a focus record.
     pub(in crate::engine_host) fn adopt_focus_fact(
         &mut self,
-        focused: slat_domain::LiveWindow,
+        focused: slat_platform_api::legacy::LiveWindow,
         source: &'static str,
     ) {
         let logical = self.resolve_surface(focused.id(), focused.window.pid);

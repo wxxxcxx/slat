@@ -1,8 +1,8 @@
 use super::facts::{OverlayLayerFacts, OverlayPanelFacts, OverlayPanelWindowFacts};
 use super::panel::place_layer;
 use super::window::{OverlayWindow, slot_handle_facts};
-use crate::legacy::SpaceId;
 use crate::slot_grip;
+use slat_platform_api::legacy::SpaceId;
 
 /// The Overlay's read-only half: where its layers sit, and what it reports.
 ///
@@ -90,7 +90,10 @@ impl OverlayWindow {
     /// The one engine-rectangle → layer-frame conversion this panel uses. It
     /// delegates to `panel::engine_layer_frame`, so a decoration, the Slot
     /// Drag Handle and a divider strip can never disagree about the origin.
-    pub(super) fn layer_frame(&self, engine_rect: crate::legacy::Rect) -> objc2_foundation::NSRect {
+    pub(super) fn layer_frame(
+        &self,
+        engine_rect: slat_platform_api::legacy::Rect,
+    ) -> objc2_foundation::NSRect {
         super::panel::engine_layer_frame(engine_rect, self.display_frame)
     }
 }

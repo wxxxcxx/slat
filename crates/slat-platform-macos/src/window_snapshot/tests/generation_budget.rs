@@ -5,7 +5,7 @@ use super::super::{
 use super::fake_reads::{
     FakeReads, fake_element, real_inventory_window, run_generation, run_generation_resuming,
 };
-use crate::legacy::{ProcessId, WindowFactAge, WindowId};
+use slat_platform_api::legacy::{ProcessId, WindowFactAge, WindowId};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

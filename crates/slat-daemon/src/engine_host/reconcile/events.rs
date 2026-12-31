@@ -282,10 +282,10 @@ where
 
     pub(crate) fn on_stage_manager_observation(
         &mut self,
-        observation: slat_domain::StageManagerObservation,
+        observation: slat_platform_api::legacy::StageManagerObservation,
     ) {
         match observation {
-            slat_domain::StageManagerObservation::Enabled(enabled) => {
+            slat_platform_api::legacy::StageManagerObservation::Enabled(enabled) => {
                 if !self.facts.set_stage_manager_enabled(enabled) {
                     return;
                 }
@@ -308,16 +308,17 @@ where
                     self.announce_stage_manager_pause();
                 }
             }
-            slat_domain::StageManagerObservation::Failed(reason) => {
+            slat_platform_api::legacy::StageManagerObservation::Failed(reason) => {
                 self.cancel_all_pointer_interactions();
                 let mut fields = std::collections::BTreeMap::new();
                 fields.insert("reason".into(), reason);
-                self.diagnostics.report(slat_domain::DiagnosticEvent::new(
-                    slat_domain::DiagnosticLevel::Error,
-                    "stage manager state unreadable",
-                    fields,
-                    std::collections::BTreeMap::new(),
-                ));
+                self.diagnostics
+                    .report(slat_platform_api::legacy::DiagnosticEvent::new(
+                        slat_platform_api::legacy::DiagnosticLevel::Error,
+                        "stage manager state unreadable",
+                        fields,
+                        std::collections::BTreeMap::new(),
+                    ));
             }
         }
     }

@@ -125,7 +125,7 @@ where
             fields.insert("trigger".to_string(), "manual reconcile".to_string());
             fields.insert("native press cleared".to_string(), had_press.to_string());
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "drag gate force-released by user request",
                 fields,
                 BTreeMap::new(),
@@ -139,7 +139,7 @@ where
             let mut fields = BTreeMap::new();
             fields.insert("reason".into(), error.to_string());
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Error,
+                slat_platform_api::legacy::DiagnosticLevel::Error,
                 "slot profile store write failed",
                 fields,
                 BTreeMap::new(),

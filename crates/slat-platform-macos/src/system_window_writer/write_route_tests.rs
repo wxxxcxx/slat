@@ -1,5 +1,5 @@
 use super::write_route;
-use crate::legacy::{Reach, Rect, WriteAxes, WriteIntent, WriteKind};
+use slat_platform_api::legacy::{Reach, Rect, WriteAxes, WriteIntent, WriteKind};
 
 /// Only park and unpark suppress EUI; ordinary placements never do.
 #[test]

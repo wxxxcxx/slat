@@ -5,11 +5,11 @@
 
 use super::*;
 use slat_core::{DisplaySpaces, Effect, WindowFacts, WindowOrigin, WorldFacts};
-use slat_domain::WindowLimits;
 use slat_engine::{
     DesiredState, DesiredVisibility, DesiredWindow, DesiredWindowKind, WindowIntent,
 };
 use slat_platform_api::PlatformWindow;
+use slat_platform_api::legacy::WindowLimits;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -299,7 +299,7 @@ where
                 .spaces
                 .layout_memory_for_space(space)
                 .and_then(|memory| memory.applied_effect(logical))
-                .map(slat_domain::LayoutEffect::frame);
+                .map(slat_platform_api::legacy::LayoutEffect::frame);
             let (frame, constrain, write_source) = if floating {
                 match captured_write.as_ref() {
                     Some(found) => (found.frame, found.clamping, Some(found)),

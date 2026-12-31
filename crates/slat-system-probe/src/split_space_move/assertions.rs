@@ -10,7 +10,7 @@ pub(super) struct SplitSnapshot {
 #[cfg(test)]
 pub(super) fn split_snapshot(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
 ) -> Result<SplitSnapshot, ProbeFailure> {
     let root = space_tree(payload, space).ok_or_else(|| {
         ProbeFailure::Failed(format!("Space #{} has no split tree: {payload}", space.0))
@@ -73,7 +73,7 @@ pub(super) fn require_window_set(
 
 pub(super) fn tree_window_ids(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
 ) -> Result<Vec<WindowId>, ProbeFailure> {
     fn visit(node: &serde_json::Value, output: &mut Vec<WindowId>) {
         if let Some(window_id) = node["windowId"]
@@ -97,7 +97,7 @@ pub(super) fn tree_window_ids(
 
 pub(super) fn require_tree_windows(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
     expected: &[WindowId],
     label: &str,
 ) -> Result<(), ProbeFailure> {
@@ -126,7 +126,7 @@ fn without_focus(node: &serde_json::Value) -> serde_json::Value {
 #[cfg(test)]
 pub(super) fn require_split_inserted_without_retile(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
     target_before: &serde_json::Value,
     incoming_split: &serde_json::Value,
 ) -> Result<(), ProbeFailure> {
@@ -166,7 +166,7 @@ pub(super) fn require_split_inserted_without_retile(
 
 fn space_entry(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
 ) -> Option<&serde_json::Value> {
     payload["spaces"].as_array()?.iter().find(|entry| {
         entry["spaceId"]
@@ -178,7 +178,7 @@ fn space_entry(
 
 fn space_tree(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
 ) -> Option<&serde_json::Value> {
     space_entry(payload, space)?
         .get("tree")
@@ -187,7 +187,7 @@ fn space_tree(
 
 pub(super) fn require_space(
     payload: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
     current: bool,
     label: &str,
 ) -> Result<(), ProbeFailure> {
@@ -205,8 +205,8 @@ pub(super) fn require_space(
 pub(super) fn wait_for_moved_membership(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-    source: slat_domain::SpaceId,
-    target: slat_domain::SpaceId,
+    source: slat_platform_api::legacy::SpaceId,
+    target: slat_platform_api::legacy::SpaceId,
 ) -> Result<(), ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -240,7 +240,7 @@ pub(super) fn wait_for_moved_membership(
 
 pub(super) fn wait_for_active_space(
     desktop: &SystemDesktop,
-    expected: slat_domain::SpaceId,
+    expected: slat_platform_api::legacy::SpaceId,
 ) -> Result<(), ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -296,7 +296,7 @@ pub(super) fn received_rpc_count(log: &str, method: &str) -> usize {
 pub(super) fn restore_window_membership_if_needed(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-    source: slat_domain::SpaceId,
+    source: slat_platform_api::legacy::SpaceId,
 ) {
     let needs_restore = window_ids.iter().any(|window_id| {
         desktop

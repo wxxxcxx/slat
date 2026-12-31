@@ -9,10 +9,10 @@ where
 {
     pub(super) fn current_managed_live_windows(
         &self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         display: &DisplayInfo,
         inventory: &[DisplayInfo],
-    ) -> Result<Vec<slat_domain::LiveWindow>, String> {
+    ) -> Result<Vec<slat_platform_api::legacy::LiveWindow>, String> {
         let candidates = self.display_window_candidates(display)?;
         let bounds = candidates
             .iter()
@@ -68,24 +68,25 @@ where
         bounds: Option<Rect>,
         display: &DisplayInfo,
         inventory: &[DisplayInfo],
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
     ) -> bool {
         match self.desktop.spaces_of_window(window_id) {
-            Ok(Some(spaces)) => match slat_domain::visible_space_for_window(inventory, &spaces) {
-                Some(target) => target == space,
-                None => {
-                    // A window on a native fullscreen Space is excluded by
-                    // design (spec §6.2), not a surprise: diagnosing it as an
-                    // unmanaged window would warn on every fullscreen pass.
-                    if !spaces
-                        .iter()
-                        .any(|space| slat_domain::space_is_fullscreen(inventory, *space))
-                    {
-                        self.report_invisible_space_window(window_id, &spaces);
+            Ok(Some(spaces)) => {
+                match slat_platform_api::legacy::visible_space_for_window(inventory, &spaces) {
+                    Some(target) => target == space,
+                    None => {
+                        // A window on a native fullscreen Space is excluded by
+                        // design (spec §6.2), not a surprise: diagnosing it as an
+                        // unmanaged window would warn on every fullscreen pass.
+                        if !spaces.iter().any(|space| {
+                            slat_platform_api::legacy::space_is_fullscreen(inventory, *space)
+                        }) {
+                            self.report_invisible_space_window(window_id, &spaces);
+                        }
+                        false
                     }
-                    false
                 }
-            },
+            }
             Ok(None) => self.geometry_claims_window(
                 window_id,
                 bounds,
@@ -113,7 +114,7 @@ where
         inventory: &[DisplayInfo],
         reason: &str,
     ) -> bool {
-        let hint = slat_domain::geometry_hint_display(inventory, bounds);
+        let hint = slat_platform_api::legacy::geometry_hint_display(inventory, bounds);
         let claims = hint.is_none_or(|hint| hint.id == display.id);
         if claims {
             let mut fields = BTreeMap::new();
@@ -121,7 +122,7 @@ where
             fields.insert("reason".into(), reason.into());
             fields.insert("fallback".into(), "display geometry".into());
             self.desktop_diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "window Space membership unreadable",
                 fields,
                 BTreeMap::new(),
@@ -133,7 +134,7 @@ where
     pub(super) fn report_invisible_space_window(
         &self,
         window_id: WindowId,
-        spaces: &[slat_domain::SpaceId],
+        spaces: &[slat_platform_api::legacy::SpaceId],
     ) {
         let mut fields = BTreeMap::new();
         fields.insert("window".into(), window_id.0.to_string());
@@ -146,7 +147,7 @@ where
                 .join(","),
         );
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "window on a Space that is not visible",
             fields,
             BTreeMap::new(),
@@ -179,9 +180,9 @@ where
     pub(super) fn display_live_windows(
         &self,
         display: &DisplayInfo,
-        required_space: Option<slat_domain::SpaceId>,
+        required_space: Option<slat_platform_api::legacy::SpaceId>,
         tolerate_window_errors: bool,
-    ) -> Result<Vec<slat_domain::LiveWindow>, String> {
+    ) -> Result<Vec<slat_platform_api::legacy::LiveWindow>, String> {
         let window_ids = self
             .display_window_candidates(display)?
             .into_iter()

@@ -4,8 +4,8 @@ use super::commands::{
 };
 use super::rpc_helpers::daemon_unreachable;
 use super::run;
-use slat_domain::{ReadError, RescueOutcome};
 use slat_ipc::{RPCResponse, RpcCallError};
+use slat_platform_api::legacy::{ReadError, RescueOutcome};
 use std::io;
 
 fn args(raw: &[&str]) -> Vec<String> {

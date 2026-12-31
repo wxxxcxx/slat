@@ -8,12 +8,12 @@ use super::shared::{
 };
 use super::worker::run_observer_worker;
 use crate::accessibility;
-use crate::legacy::{
-    ProcessId, ReadError, WindowFactChange, WindowId, WindowObservationFailure, WindowObserving,
-};
 use objc2::msg_send;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::NSArray;
+use slat_platform_api::legacy::{
+    ProcessId, ReadError, WindowFactChange, WindowId, WindowObservationFailure, WindowObserving,
+};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;

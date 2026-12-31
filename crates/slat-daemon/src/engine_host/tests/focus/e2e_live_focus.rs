@@ -7,7 +7,7 @@
 #![cfg(debug_assertions)]
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_fixture_focus_answer_replaces_the_real_live_read() {

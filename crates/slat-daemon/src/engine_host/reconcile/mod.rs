@@ -1,12 +1,12 @@
 use super::EngineDesktop;
 use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_close};
 use super::{EngineHost, MaximizeExitAttempt};
-use slat_domain::{
+use slat_engine::{ManualReconcileOutcome, ObservationDirtyReason};
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LogicalWindowId,
     PauseReason, Reach, SpaceId, SystemEvent, WindowClass, WindowFactChange, WindowId,
     WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
-use slat_engine::{ManualReconcileOutcome, ObservationDirtyReason};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -173,7 +173,7 @@ where
         // Slat's own windows never enter a chain, and a read without
         // Accessibility facts cannot be classified: the reconcile sees the
         // same facts and keeps the window out until they are readable.
-        if read.live.window.pid == slat_domain::ProcessId(std::process::id() as i32)
+        if read.live.window.pid == slat_platform_api::legacy::ProcessId(std::process::id() as i32)
             || !read.live.is_layout_writable()
             || !read.live.has_accessibility_facts()
         {
@@ -214,8 +214,8 @@ where
             Some(space),
             &display,
             super::layout::LayoutFactSource::Cached { interactive: false },
-            slat_domain::PassOrigin::Command,
-            slat_domain::SpaceVisibility::Visible,
+            slat_platform_api::legacy::PassOrigin::Command,
+            slat_platform_api::legacy::SpaceVisibility::Visible,
             &BTreeSet::new(),
         );
         if let Some(report) = report
@@ -231,7 +231,10 @@ where
                     pid: read.live.window.pid,
                     space,
                     target: applied.frame(),
-                    is_park: !matches!(applied, slat_domain::LayoutEffect::PlaceRealWindow(_)),
+                    is_park: !matches!(
+                        applied,
+                        slat_platform_api::legacy::LayoutEffect::PlaceRealWindow(_)
+                    ),
                     due: now + super::APPEARED_WRITE_CONFIRM_DELAY,
                     remaining: super::APPEARED_WRITE_CONFIRM_ATTEMPTS,
                 },
@@ -252,8 +255,8 @@ where
     fn evaluate_appeared_window_rules(
         &mut self,
         logical: LogicalWindowId,
-        visible_space: slat_domain::SpaceId,
-        live: &slat_domain::LiveWindow,
+        visible_space: slat_platform_api::legacy::SpaceId,
+        live: &slat_platform_api::legacy::LiveWindow,
     ) -> bool {
         // The bundled default has no rules, and the settled pass then pays no
         // extra fact read either.
@@ -286,25 +289,26 @@ where
         visible: &[(SpaceId, DisplayInfo)],
     ) -> Option<(SpaceId, DisplayInfo)> {
         match self.desktop.spaces_of_window(window_id) {
-            Ok(Some(spaces)) => match slat_domain::visible_space_for_window(inventory, &spaces) {
-                Some(space) => visible
-                    .iter()
-                    .find(|(candidate, _)| *candidate == space)
-                    .cloned(),
-                None => {
-                    // A window created on a Space no display shows is not
-                    // managed now; the same notice the reconcile writes. A
-                    // window on a native fullscreen Space is excluded by
-                    // design (spec §6.2), so it is not diagnosed.
-                    if !spaces
+            Ok(Some(spaces)) => {
+                match slat_platform_api::legacy::visible_space_for_window(inventory, &spaces) {
+                    Some(space) => visible
                         .iter()
-                        .any(|space| slat_domain::space_is_fullscreen(inventory, *space))
-                    {
-                        self.report_invisible_space_window(window_id, &spaces);
+                        .find(|(candidate, _)| *candidate == space)
+                        .cloned(),
+                    None => {
+                        // A window created on a Space no display shows is not
+                        // managed now; the same notice the reconcile writes. A
+                        // window on a native fullscreen Space is excluded by
+                        // design (spec §6.2), so it is not diagnosed.
+                        if !spaces.iter().any(|space| {
+                            slat_platform_api::legacy::space_is_fullscreen(inventory, *space)
+                        }) {
+                            self.report_invisible_space_window(window_id, &spaces);
+                        }
+                        None
                     }
-                    None
                 }
-            },
+            }
             Ok(None) => self.geometry_visible_space(
                 window_id,
                 inventory,
@@ -328,7 +332,7 @@ where
         reason: &str,
     ) -> Option<(SpaceId, DisplayInfo)> {
         let bounds = self.desktop.window_server_frame(window_id);
-        let hint = slat_domain::geometry_hint_display(inventory, bounds)?;
+        let hint = slat_platform_api::legacy::geometry_hint_display(inventory, bounds)?;
         let found = visible
             .iter()
             .find(|(_, owner)| owner.id == hint.id)

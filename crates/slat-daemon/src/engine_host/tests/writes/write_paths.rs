@@ -1,7 +1,7 @@
 //! Write paths: instant writes, WindowGone refills and the tween exemption.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Item #131's event-storm defense stays intact: a WindowMoved/WindowResized
 /// reconcile keeps its instant semantics — a drifted window covered by a
@@ -171,7 +171,7 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
             matches!(
                 &write.kind,
                 slat_testkit::ScriptedWriteKind::Layout(intent)
-                    if matches!(intent.kind, slat_domain::WriteKind::Place { .. })
+                    if matches!(intent.kind, slat_platform_api::legacy::WriteKind::Place { .. })
             )
         })
         .count();

@@ -4,7 +4,7 @@ use super::panel_hit::{
 };
 use crate::*;
 use objc2_app_kit::NSScreen;
-use slat_domain::{
+use slat_platform_api::legacy::{
     InteractionPresentationSpec, ProcessId, ProxyInventory, SlotDragHandlePlacement,
 };
 use slat_platform_macos::{

@@ -74,8 +74,8 @@ pub(crate) fn prepare_probe_space(
     let outcome = desktop.switch_space(
         prepared,
         &display.id,
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     pump_main_loop(Duration::from_millis(700));
@@ -104,7 +104,7 @@ pub(crate) fn prepare_probe_space(
 }
 
 /// The user Spaces a display manages, in the display's own managed-Space order.
-pub(crate) fn user_space_ids(spaces: &[slat_domain::SpaceInfo]) -> Vec<SpaceId> {
+pub(crate) fn user_space_ids(spaces: &[slat_platform_api::legacy::SpaceInfo]) -> Vec<SpaceId> {
     spaces
         .iter()
         .filter(|space| space.kind == SpaceType::UserDesktop)
@@ -117,7 +117,7 @@ pub(crate) fn user_space_ids(spaces: &[slat_domain::SpaceInfo]) -> Vec<SpaceId> 
 /// The order is the display's, not a sorted id list, so the choice is the same
 /// on every run without assuming low Space ids are user desktops.
 pub(crate) fn canonical_user_space(
-    spaces: &[slat_domain::SpaceInfo],
+    spaces: &[slat_platform_api::legacy::SpaceInfo],
     required: usize,
 ) -> Result<SpaceId, String> {
     let user_spaces = user_space_ids(spaces);
@@ -148,8 +148,8 @@ pub(crate) fn restore_probe_space(desktop: &SystemDesktop, original: SpaceId) {
     let outcome = desktop.switch_space(
         original,
         &display.id,
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     pump_main_loop(Duration::from_millis(700));

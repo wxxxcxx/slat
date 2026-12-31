@@ -3,7 +3,7 @@
 
 use super::super::*;
 use crate::standin_host::StandInHost;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 use slat_platform_api::{StandInContent, StandInHostPort};
 use std::cell::RefCell;
 use std::rc::Rc;

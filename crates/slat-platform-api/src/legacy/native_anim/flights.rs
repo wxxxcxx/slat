@@ -368,11 +368,15 @@ impl NativeAnim {
         } else {
             (elapsed.as_secs_f64() / spec.duration.as_secs_f64()).clamp(0.0, 1.0)
         };
-        let eased = slat_engine::ease_standin_flight(progress);
-        let frame = slat_engine::interpolate_frame(flight.segment_from, flight.target, eased);
+        let eased = crate::legacy::presentation::ease_standin_flight(progress);
+        let frame = crate::legacy::presentation::interpolate_frame(
+            flight.segment_from,
+            flight.target,
+            eased,
+        );
         let opacity = flight
             .opacity
-            .map(|(from, to)| slat_engine::interpolate_opacity(from, to, eased));
+            .map(|(from, to)| crate::legacy::presentation::interpolate_opacity(from, to, eased));
         Some((frame, opacity))
     }
 

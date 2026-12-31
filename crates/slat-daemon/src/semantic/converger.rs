@@ -14,7 +14,7 @@ use slat_core::{
     DisplayId, DisplaySpaces, LogicalWindowId, ProcessId, SpaceId, WindowFacts, WindowOrigin,
     WorldFacts,
 };
-use slat_domain::{DisplayInfo, LiveWindow, SurfaceId, is_non_standard_window};
+use slat_platform_api::legacy::{DisplayInfo, LiveWindow, SurfaceId, is_non_standard_window};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 

@@ -191,7 +191,7 @@ pub(crate) fn probe_capture_and_standin(
     desktop: &SystemDesktop,
     helper_window_id: WindowId,
     visible_frame: Rect,
-    active_space: slat_domain::SpaceId,
+    active_space: slat_platform_api::legacy::SpaceId,
     probe_root: &Path,
 ) -> Result<(), ProbeFailure> {
     let capture = SystemCapture::new();
@@ -199,7 +199,7 @@ pub(crate) fn probe_capture_and_standin(
     let screenshot = loop {
         match capture.capture(helper_window_id) {
             Ok(screenshot) => break screenshot,
-            Err(slat_domain::CaptureFailure::PermissionDenied) => {
+            Err(slat_platform_api::legacy::CaptureFailure::PermissionDenied) => {
                 return Err(ProbeFailure::Permission(
                     "ScreenCaptureKit reported missing Screen Recording permission".into(),
                 ));
@@ -259,8 +259,8 @@ pub(crate) fn probe_capture_and_standin(
     let mut presenter = SystemStandInPresenter::new(
         SystemDesktop::new(),
         presentation,
-        slat_domain::StandInControlsPresentationSpec::default(),
-        slat_domain::StandInResidentChromeSpec::default(),
+        slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
+        slat_platform_api::legacy::StandInResidentChromeSpec::default(),
     )
     .map_err(ProbeFailure::Failed)?;
     let standin_rect = Rect::new(
@@ -377,7 +377,7 @@ fn assert_standin_lifecycle(
     helper_window_id: WindowId,
     standin_rect: Rect,
     attributes: &slat_platform_macos::StandInWindowAttributes,
-    screenshot: slat_domain::WindowScreenshot,
+    screenshot: slat_platform_api::legacy::WindowScreenshot,
 ) -> Result<(), ProbeFailure> {
     presenter.dismiss(as_logical(helper_window_id));
     presenter.dismiss(as_logical(helper_window_id));

@@ -1,7 +1,7 @@
-use slat_domain::RuleSet;
 use slat_ipc::{
     RuleDecisionReport, RuleExplainReport, RuleFactReport, RuleFactsReport, RuleUndoReport,
 };
+use slat_platform_api::legacy::RuleSet;
 use std::fmt::Write;
 
 pub(super) fn render_explain(report: &RuleExplainReport) -> String {

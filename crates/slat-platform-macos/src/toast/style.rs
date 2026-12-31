@@ -6,11 +6,6 @@
 //! slide-in → dwell → slide-out beats and writes the layer directly.
 
 #[cfg(test)]
-use crate::legacy::{
-    BackdropPaint, TOAST_SHADOW_COLOR, ToastShadowSpec, ToastStrokeSpec, ToastText,
-};
-use crate::legacy::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
-#[cfg(test)]
 use crate::overlay::{place_layer, without_implicit_animations};
 #[cfg(test)]
 use crate::presentation;
@@ -22,6 +17,11 @@ use objc2_core_foundation::CGSize;
 use objc2_foundation::NSRect;
 #[cfg(test)]
 use objc2_quartz_core::{CATextLayer, kCAAlignmentCenter};
+#[cfg(test)]
+use slat_platform_api::legacy::{
+    BackdropPaint, TOAST_SHADOW_COLOR, ToastShadowSpec, ToastStrokeSpec, ToastText,
+};
+use slat_platform_api::legacy::{TOAST_SLIDE_TRAVEL, ToastEasing, ToastPresentationSpec};
 
 /// The card's visual pose at one progress point in its lifetime.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,7 +46,7 @@ fn apply_easing(easing: ToastEasing, t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     match easing {
         ToastEasing::Linear => t,
-        ToastEasing::EaseOut => crate::legacy::ease_out_cubic(t),
+        ToastEasing::EaseOut => slat_platform_api::legacy::ease_out_cubic(t),
     }
 }
 
@@ -176,14 +176,16 @@ fn text_frame(container: NSRect, spec: &ToastPresentationSpec) -> NSRect {
 
 #[cfg(test)]
 fn paint_color(
-    color: crate::legacy::BackdropColor,
+    color: slat_platform_api::legacy::BackdropColor,
     alpha: f64,
 ) -> Retained<objc2_core_graphics::CGColor> {
     presentation::backdrop_color(BackdropPaint { color, alpha }).CGColor()
 }
 
 #[cfg(test)]
-fn solid_color(color: crate::legacy::BackdropColor) -> Retained<objc2_core_graphics::CGColor> {
+fn solid_color(
+    color: slat_platform_api::legacy::BackdropColor,
+) -> Retained<objc2_core_graphics::CGColor> {
     paint_color(color, 1.0)
 }
 
@@ -199,10 +201,10 @@ fn any_text(value: &str) -> Retained<objc2::runtime::AnyObject> {
 #[cfg(test)]
 mod tests {
     use super::{build_toast, card_pose};
-    use crate::legacy::{
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use slat_platform_api::legacy::{
         ToastEasing, ToastPosition, ToastPresentationSpec, ToastStrokeSpec, ToastText,
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
 
     fn plate_frame() -> NSRect {
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 100.0))
@@ -215,7 +217,7 @@ mod tests {
     fn spec_styled() -> ToastPresentationSpec {
         ToastPresentationSpec {
             stroke: ToastStrokeSpec {
-                color: crate::legacy::TOAST_STROKE_COLOR,
+                color: slat_platform_api::legacy::TOAST_STROKE_COLOR,
                 width: 2.0,
             },
             ..ToastPresentationSpec::default()
@@ -263,7 +265,7 @@ mod tests {
     #[test]
     fn disabling_the_shadow_zeroes_its_opacity() {
         let spec = ToastPresentationSpec {
-            shadow: crate::legacy::ToastShadowSpec {
+            shadow: slat_platform_api::legacy::ToastShadowSpec {
                 enabled: false,
                 ..ToastPresentationSpec::default().shadow
             },
@@ -301,7 +303,7 @@ mod tests {
     #[test]
     fn the_card_pose_follows_the_three_beats() {
         let spec = ToastPresentationSpec::default();
-        let travel = crate::legacy::TOAST_SLIDE_TRAVEL;
+        let travel = slat_platform_api::legacy::TOAST_SLIDE_TRAVEL;
         let final_y = 100.0;
         let appear = spec.appear_fraction();
         let hold = spec.hold_fraction();
@@ -333,7 +335,7 @@ mod tests {
             position: ToastPosition::BottomCenter,
             ..ToastPresentationSpec::default()
         };
-        let travel = crate::legacy::TOAST_SLIDE_TRAVEL;
+        let travel = slat_platform_api::legacy::TOAST_SLIDE_TRAVEL;
         let start = card_pose(&spec, 100.0, 0.0);
         assert_eq!(start.position_y, 100.0 - travel);
         assert_eq!(card_pose(&spec, 100.0, 1.0).position_y, 100.0 - travel);

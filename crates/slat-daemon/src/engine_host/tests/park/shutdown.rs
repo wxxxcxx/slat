@@ -1,7 +1,7 @@
 //! Shutdown restore and the grace period before a window counts as vanished.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn shutdown_restores_once_and_reuses_the_same_result() {

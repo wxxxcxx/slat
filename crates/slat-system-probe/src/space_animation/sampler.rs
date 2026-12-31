@@ -13,18 +13,18 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) fn mode(self) -> slat_domain::SpaceSwitchAnimation {
+    pub(super) fn mode(self) -> slat_platform_api::legacy::SpaceSwitchAnimation {
         match self {
-            Self::System => slat_domain::SpaceSwitchAnimation::System,
-            Self::Stretch { .. } => slat_domain::SpaceSwitchAnimation::Stretch,
-            Self::Instant => slat_domain::SpaceSwitchAnimation::Instant,
+            Self::System => slat_platform_api::legacy::SpaceSwitchAnimation::System,
+            Self::Stretch { .. } => slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
+            Self::Instant => slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
         }
     }
 
     pub(super) fn duration_ms(self) -> u32 {
         match self {
             Self::Stretch { duration_ms, .. } => duration_ms,
-            _ => slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+            _ => slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         }
     }
 
@@ -44,7 +44,7 @@ impl Scenario {
 pub(super) struct MenuBar {
     pub(super) id: u32,
     pub(super) x: f64,
-    pub(super) spaces: Vec<slat_domain::SpaceId>,
+    pub(super) spaces: Vec<slat_platform_api::legacy::SpaceId>,
     pub(super) unreadable_spaces: bool,
 }
 

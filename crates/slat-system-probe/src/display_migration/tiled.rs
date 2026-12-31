@@ -12,11 +12,11 @@ pub(super) struct TiledDisplayMoveCycle<'a> {
     pub(super) restore_request_id: &'a str,
     pub(super) target: DisplayMoveTarget<'a>,
     pub(super) restore_target: DisplayMoveTarget<'a>,
-    pub(super) source_display: &'a slat_domain::DisplayInfo,
-    pub(super) target_display: &'a slat_domain::DisplayInfo,
+    pub(super) source_display: &'a slat_platform_api::legacy::DisplayInfo,
+    pub(super) target_display: &'a slat_platform_api::legacy::DisplayInfo,
     pub(super) daemon_log: &'a Path,
-    pub(super) source_space: slat_domain::SpaceId,
-    pub(super) target_space: slat_domain::SpaceId,
+    pub(super) source_space: slat_platform_api::legacy::SpaceId,
+    pub(super) target_space: slat_platform_api::legacy::SpaceId,
 }
 
 pub(super) fn display_move_parameters(
@@ -185,7 +185,7 @@ fn wait_for_follow_agreement(
     desktop: &SystemDesktop,
     socket: &Path,
     window_id: WindowId,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     label: &str,
 ) -> Result<(), ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -230,7 +230,7 @@ fn wait_for_follow_agreement(
 
 pub(super) fn verify_tiled_window_chain(
     tree: &serde_json::Value,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     window_ids: &[WindowId],
     focused_window_id: WindowId,
     label: &str,
@@ -266,7 +266,7 @@ pub(super) fn verify_tiled_window_chain(
 
 pub(super) fn require_window_in_tiled_space(
     tree: &serde_json::Value,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     window_id: WindowId,
     label: &str,
 ) -> Result<(), ProbeFailure> {

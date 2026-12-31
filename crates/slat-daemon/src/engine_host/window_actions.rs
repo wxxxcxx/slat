@@ -5,7 +5,7 @@
 //! of consulting the tiling tree.
 
 use super::*;
-use slat_domain::{CloseWindowOutcome, QuitAppOutcome};
+use slat_platform_api::legacy::{CloseWindowOutcome, QuitAppOutcome};
 
 fn close_result(outcome: CloseWindowOutcome) -> EngineCommandResult {
     EngineCommandResult::CloseWindow { outcome }
@@ -18,7 +18,7 @@ fn quit_result(outcome: QuitAppOutcome) -> EngineCommandResult {
 /// Whether `quitApp` must refuse to terminate the frontmost application.
 /// Finder and Slat itself (the daemon by pid, SlatApp by bundle id or bare
 /// executable name) are protected; comparison is case-insensitive.
-fn quit_app_protected(application: &slat_domain::FrontmostApplication) -> bool {
+fn quit_app_protected(application: &slat_platform_api::legacy::FrontmostApplication) -> bool {
     if application.pid == std::process::id() as i32 {
         return true;
     }

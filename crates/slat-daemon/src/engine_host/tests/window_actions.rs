@@ -2,7 +2,7 @@
 //! tiling-off/pause independence and hotkey consumption.
 
 use super::*;
-use slat_domain::{CloseWindowOutcome, FrontmostApplication, QuitAppOutcome};
+use slat_platform_api::legacy::{CloseWindowOutcome, FrontmostApplication, QuitAppOutcome};
 
 fn close_result(outcome: CloseWindowOutcome) -> EngineCommandResult {
     EngineCommandResult::CloseWindow { outcome }
@@ -199,7 +199,9 @@ fn window_actions_run_with_tiling_off_and_stage_manager_pause() {
     );
 
     let (mut host, world, _) = focused_host();
-    host.on_stage_manager_observation(slat_domain::StageManagerObservation::Enabled(true));
+    host.on_stage_manager_observation(slat_platform_api::legacy::StageManagerObservation::Enabled(
+        true,
+    ));
     assert!(!host.facts.effective_tiling_enabled());
     world.borrow_mut().frontmost_application = frontmost(4242, Some("com.example.Editor"));
     assert_eq!(
@@ -217,20 +219,20 @@ fn window_actions_run_with_tiling_off_and_stage_manager_pause() {
 #[test]
 fn close_and_quit_hotkeys_consume_only_with_a_live_target() {
     let (mut host, world, _) = host_with_state();
-    assert!(!host.hotkey_should_consume(slat_domain::HotkeyAction::CloseWindow));
-    assert!(!host.hotkey_should_consume(slat_domain::HotkeyAction::QuitApp));
+    assert!(!host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::CloseWindow));
+    assert!(!host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::QuitApp));
 
     host.start();
     system_focused(&world, Some(WindowId(1)));
-    assert!(host.hotkey_should_consume(slat_domain::HotkeyAction::CloseWindow));
-    assert!(!host.hotkey_should_consume(slat_domain::HotkeyAction::QuitApp));
+    assert!(host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::CloseWindow));
+    assert!(!host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::QuitApp));
 
     world.borrow_mut().frontmost_application = frontmost(4242, Some("com.example.Editor"));
-    assert!(host.hotkey_should_consume(slat_domain::HotkeyAction::QuitApp));
+    assert!(host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::QuitApp));
 
     world.borrow_mut().frontmost_application = frontmost(1, Some("com.apple.finder"));
     assert!(
-        host.hotkey_should_consume(slat_domain::HotkeyAction::QuitApp),
+        host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::QuitApp),
         "a frontmost protected app still consumes the chord"
     );
 }

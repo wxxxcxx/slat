@@ -4,8 +4,8 @@ use super::super::{
 };
 use super::support::{FakeDesktop, daemon_details, status_display, window};
 use serde_json::json;
-use slat_domain::{PermissionStatus, ReadError, WindowId, WindowLayer};
 use slat_ipc::RPCResponse;
+use slat_platform_api::legacy::{PermissionStatus, ReadError, WindowId, WindowLayer};
 
 #[test]
 fn daemon_absent_still_renders_local_permissions_and_windows() {

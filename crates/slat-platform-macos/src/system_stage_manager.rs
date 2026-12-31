@@ -1,6 +1,5 @@
 //! Stage Manager state from `com.apple.WindowManager`, pushed on NSWorkspace changes.
 
-use crate::legacy::{StageManagerObservation, StageManagerObserving};
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -13,6 +12,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNumber, NSObjectProtocol, NSString, NSUserDefaults,
 };
+use slat_platform_api::legacy::{StageManagerObservation, StageManagerObserving};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;

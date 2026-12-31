@@ -1,6 +1,6 @@
 use super::types::{DaemonStatus, LocalStatus, StatusDisplay};
-use slat_domain::{ReadError, WindowLimits};
 use slat_ipc::DumpSnapshot;
+use slat_platform_api::legacy::{ReadError, WindowLimits};
 use std::fmt::Write;
 
 /// `status --windows` prints the `dump` RPC snapshot exactly as the removed
@@ -349,7 +349,7 @@ fn focus_display_label(
     }
 }
 
-fn format_rect(rect: slat_domain::Rect) -> String {
+fn format_rect(rect: slat_platform_api::legacy::Rect) -> String {
     format!(
         "{}x{} at ({}, {})",
         rect.size.width as i64, rect.size.height as i64, rect.origin.x as i64, rect.origin.y as i64

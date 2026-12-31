@@ -1,4 +1,4 @@
-use crate::legacy::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId, Rect, WindowId,
 };
 use std::collections::{BTreeMap, HashSet};
@@ -160,7 +160,7 @@ mod tests {
         ENHANCED_UI_RESTORE_FAILED_MESSAGE, ENHANCED_UI_UNWRITABLE_MESSAGE, EnhancedUiReporter,
     };
     use crate::accessibility::tests::support::RecordedSink;
-    use crate::legacy::{DiagnosticLevel, ProcessId};
+    use slat_platform_api::legacy::{DiagnosticLevel, ProcessId};
     use std::sync::Arc;
 
     /// The bounded line is per application: every later write repeats the

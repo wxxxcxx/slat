@@ -8,7 +8,7 @@ use slat_core::{
     CommandKind, CommandOutcome, CommandRejection, DisplayId, FullscreenAction, Notification,
     ProcessId, Rect, SpaceId,
 };
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayInfo, FrontmostApplication, InstantPresentation, LiveWindow, Point, ReadError, Window,
     WindowControlState, WindowFilterOptions, WindowId, WindowLimits, WindowReading,
     WindowWriteError, WindowWriting, WriteIntent, WriteKind,

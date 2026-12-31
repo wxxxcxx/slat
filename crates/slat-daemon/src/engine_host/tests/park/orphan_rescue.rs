@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::switch_to_an_empty_background_space;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
@@ -76,7 +76,7 @@ fn rescue_reports_an_unreadable_frame_instead_of_claiming_nothing_to_do() {
     assert_eq!(outcome.scanned, 3);
     assert_eq!(outcome.unreadable(), 1);
     assert!(diagnostics.0.borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "window frame unreadable during rescue"
             && event.fields.get("window") == Some(&"9".to_string())
     }));
@@ -182,7 +182,7 @@ fn rescue_counts_an_orphan_neither_locator_can_find() {
         "a failed lookup must not move the orphan"
     );
     assert!(diagnostics.0.borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "window write refused"
             && event.fields.get("window") == Some(&"9".to_string())
             && event.fields.get("spaces") == Some(&"8".to_string())
@@ -294,7 +294,7 @@ fn rescue_reports_an_accessibility_denied_enumeration_as_an_error() {
         ReadError::Unavailable("synthetic window enumeration".into())
     );
     assert!(diagnostics.0.borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "rescue window enumeration failed"
     }));
     // The legacy entry point keeps its empty-outcome shape.

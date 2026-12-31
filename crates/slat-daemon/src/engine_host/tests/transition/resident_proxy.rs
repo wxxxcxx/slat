@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 fn proxy_scenario() -> (
     ScriptedScenario,
@@ -17,11 +17,17 @@ fn proxy_scenario() -> (
     // resident covers.
     state.borrow_mut().limits.insert(
         WindowId(1),
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(4000.0, 4000.0)), None),
+        slat_platform_api::legacy::WindowLimits::from_sizes(
+            Some(slat_platform_api::legacy::Size::new(4000.0, 4000.0)),
+            None,
+        ),
     );
     state.borrow_mut().limits.insert(
         WindowId(2),
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(4000.0, 4000.0)), None),
+        slat_platform_api::legacy::WindowLimits::from_sizes(
+            Some(slat_platform_api::legacy::Size::new(4000.0, 4000.0)),
+            None,
+        ),
     );
     let recording = RecordingEngineStandIns::default();
     (scenario, state, recording)
@@ -246,11 +252,17 @@ fn resident_proxy_swap_with_fitting_limits_lands_the_real_windows() {
         let mut world = state.borrow_mut();
         world.limits.insert(
             WindowId(1),
-            slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(50.0, 50.0)), None),
+            slat_platform_api::legacy::WindowLimits::from_sizes(
+                Some(slat_platform_api::legacy::Size::new(50.0, 50.0)),
+                None,
+            ),
         );
         world.limits.insert(
             WindowId(2),
-            slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(50.0, 50.0)), None),
+            slat_platform_api::legacy::WindowLimits::from_sizes(
+                Some(slat_platform_api::legacy::Size::new(50.0, 50.0)),
+                None,
+            ),
         );
     }
     host.on_system_event(SystemEvent::DisplaysChanged);
@@ -364,7 +376,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         world.current_space = SpaceId(2);
     }
     host.on_system_event(SystemEvent::SpaceChanged);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         host.presentation.is_idle(),
@@ -391,7 +403,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         );
         assert_eq!(
             recording.modes.borrow().last().map(|(_, mode)| *mode),
-            Some(slat_domain::StandInMode::Resident),
+            Some(slat_platform_api::legacy::StandInMode::Resident),
             "the resident cover stays in Resident mode"
         );
         assert!(
@@ -453,7 +465,7 @@ fn a_space_interrupt_leaves_resident_real_windows_parked() {
         world.current_space = SpaceId(1);
     }
     host.on_system_event(SystemEvent::SpaceChanged);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     for window_id in [LogicalWindowId(1), LogicalWindowId(2)] {
         let surface = legacy_logical_to_surface(window_id);
         assert!(
@@ -615,7 +627,7 @@ fn a_swap_flight_moves_the_whole_target_on_the_shared_timeline() {
 /// proxy covering its parked real window.
 #[test]
 fn ticket_03_swap_between_real_and_resident_skips_resident_park_and_keeps_resident() {
-    use slat_domain::StandInMode;
+    use slat_platform_api::legacy::StandInMode;
     let scenario = scripted_scenario(&[1, 2]);
     let state = scenario.desktop.state();
     let desktop = scenario.desktop.clone();
@@ -623,7 +635,10 @@ fn ticket_03_swap_between_real_and_resident_skips_resident_park_and_keeps_reside
     // Window 2's minimum forbids every slot: it starts as a resident proxy.
     state.borrow_mut().limits.insert(
         WindowId(2),
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(4000.0, 4000.0)), None),
+        slat_platform_api::legacy::WindowLimits::from_sizes(
+            Some(slat_platform_api::legacy::Size::new(4000.0, 4000.0)),
+            None,
+        ),
     );
     let recording = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
@@ -720,7 +735,7 @@ fn ticket_03_swap_between_real_and_resident_skips_resident_park_and_keeps_reside
 /// Unpark; only their Resident stand-ins fly and they stay resident.
 #[test]
 fn ticket_03_resident_swap_skips_park_and_stays_resident() {
-    use slat_domain::StandInMode;
+    use slat_platform_api::legacy::StandInMode;
     let (scenario, _state, recording) = proxy_scenario();
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -790,7 +805,7 @@ fn ticket_03_resident_swap_skips_park_and_stays_resident() {
 /// still lands through Unpark.
 #[test]
 fn ticket_03_swap_unaccommodated_target_stays_resident_without_unpark() {
-    use slat_domain::StandInMode;
+    use slat_platform_api::legacy::StandInMode;
     let scenario = scripted_scenario(&[1, 2]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -808,12 +823,12 @@ fn ticket_03_swap_unaccommodated_target_stays_resident_without_unpark() {
     let _ = host.scheduler.take_for_tick();
     settle_frame_animations(&mut host);
     recording.clear_flight_recordings();
-    let too_small = slat_domain::WindowLimits {
+    let too_small = slat_platform_api::legacy::WindowLimits {
         min_width: Some(4000.0),
         min_height: Some(4000.0),
         min_width_known: true,
         min_height_known: true,
-        ..slat_domain::WindowLimits::unconstrained()
+        ..slat_platform_api::legacy::WindowLimits::unconstrained()
     };
     desktop
         .state()

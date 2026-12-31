@@ -18,7 +18,7 @@ use super::read::HandleFrameReading;
 use super::slot::SlotMember;
 use super::stack::OccluderSnapshot;
 use super::{Gesture, RevealChange, RevealContext, RevealUpdate};
-use slat_domain::{
+use slat_platform_api::legacy::{
     Point, Rect, SlotDragHandlePlacement, SpaceId, SplitDividerState, SplitHandlePlacement,
 };
 use std::time::Instant;

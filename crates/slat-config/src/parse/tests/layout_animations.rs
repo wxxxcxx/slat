@@ -1,5 +1,5 @@
 use super::support::{parse, toml};
-use slat_domain::{FocusWrapping, LayoutPadding};
+use slat_platform_api::legacy::{FocusWrapping, LayoutPadding};
 
 #[test]
 fn window_frame_animation_defaults_on_and_accepts_both_booleans() {

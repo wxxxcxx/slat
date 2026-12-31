@@ -4,7 +4,7 @@
 //! containers, or Layout Memory. Its only persisted facts are Space IDs and
 //! their ratio arrays.
 
-use slat_domain::{DiagnosticLevel, SlotProfile, SpaceId};
+use slat_platform_api::legacy::{DiagnosticLevel, SlotProfile, SpaceId};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -171,7 +171,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{SlotProfileStore, production_path};
-    use slat_domain::{SlotProfile, SpaceId};
+    use slat_platform_api::legacy::{SlotProfile, SpaceId};
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;

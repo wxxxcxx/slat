@@ -6,16 +6,28 @@ use crate::*;
 /// identified in the WindowServer record. The probe keeps them behind a trait
 /// so the bounded-retry policy stays testable with a scripted reader.
 pub(crate) trait LiveAxReading {
-    fn live_ax_facts(&self, window: &Window) -> Result<slat_domain::LiveWindow, ReadError>;
-    fn live_ax_limits(&self, window: &Window) -> Result<slat_domain::WindowLimits, ReadError>;
+    fn live_ax_facts(
+        &self,
+        window: &Window,
+    ) -> Result<slat_platform_api::legacy::LiveWindow, ReadError>;
+    fn live_ax_limits(
+        &self,
+        window: &Window,
+    ) -> Result<slat_platform_api::legacy::WindowLimits, ReadError>;
 }
 
 impl LiveAxReading for SystemDesktop {
-    fn live_ax_facts(&self, window: &Window) -> Result<slat_domain::LiveWindow, ReadError> {
+    fn live_ax_facts(
+        &self,
+        window: &Window,
+    ) -> Result<slat_platform_api::legacy::LiveWindow, ReadError> {
         SystemDesktop::live_window_facts(self, window)
     }
 
-    fn live_ax_limits(&self, window: &Window) -> Result<slat_domain::WindowLimits, ReadError> {
+    fn live_ax_limits(
+        &self,
+        window: &Window,
+    ) -> Result<slat_platform_api::legacy::WindowLimits, ReadError> {
         SystemDesktop::live_window_limits(self, window)
     }
 }
@@ -44,7 +56,7 @@ pub(crate) fn read_live_ax_facts_settled(
     desktop: &impl LiveAxReading,
     window: &Window,
     label: &str,
-) -> Result<slat_domain::LiveWindow, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::LiveWindow, ProbeFailure> {
     read_live_ax_facts_with(desktop, window, label, || {
         pump_main_loop(DIRECT_AX_INTERVAL);
     })
@@ -58,7 +70,7 @@ pub(super) fn read_live_ax_facts_with(
     window: &Window,
     label: &str,
     mut wait: impl FnMut(),
-) -> Result<slat_domain::LiveWindow, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::LiveWindow, ProbeFailure> {
     read_direct_ax_with(label, || desktop.live_ax_facts(window), &mut wait)
 }
 
@@ -67,7 +79,7 @@ pub(crate) fn read_live_ax_limits_settled(
     desktop: &impl LiveAxReading,
     window: &Window,
     label: &str,
-) -> Result<slat_domain::WindowLimits, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::WindowLimits, ProbeFailure> {
     read_live_ax_limits_with(desktop, window, label, || {
         pump_main_loop(DIRECT_AX_INTERVAL);
     })
@@ -78,7 +90,7 @@ pub(super) fn read_live_ax_limits_with(
     window: &Window,
     label: &str,
     mut wait: impl FnMut(),
-) -> Result<slat_domain::WindowLimits, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::WindowLimits, ProbeFailure> {
     read_direct_ax_with(label, || desktop.live_ax_limits(window), &mut wait)
 }
 
@@ -137,13 +149,13 @@ impl FrameInventory for SystemDesktop {
 pub(crate) struct LiveWindowFact {
     /// `None` when the WindowServer inventory does not list the window at all.
     window: Option<Window>,
-    facts: Option<slat_domain::LiveWindow>,
+    facts: Option<slat_platform_api::legacy::LiveWindow>,
     /// Why the application did not answer, when the record exists without AX.
     problem: Option<String>,
 }
 
 impl LiveWindowFact {
-    pub(crate) fn facts(&self) -> Option<&slat_domain::LiveWindow> {
+    pub(crate) fn facts(&self) -> Option<&slat_platform_api::legacy::LiveWindow> {
         self.facts.as_ref()
     }
 

@@ -41,7 +41,7 @@ where
             "nextApplicationEventOrManagedReconcile".into(),
         );
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             "window observation could not be established",
             fields,
             BTreeMap::new(),
@@ -53,7 +53,7 @@ where
         fields.insert("window".into(), window_id.0.to_string());
         fields.insert("reason".into(), reason);
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             message,
             fields,
             BTreeMap::new(),
@@ -64,7 +64,7 @@ where
         let mut fields = BTreeMap::new();
         fields.insert(key.into(), value);
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             message,
             fields,
             BTreeMap::new(),
@@ -79,7 +79,7 @@ where
         fields.insert("source".into(), source.into());
         fields.insert("window".into(), window.0.to_string());
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "focus owner adopted",
             fields,
             BTreeMap::new(),
@@ -105,7 +105,7 @@ where
                 .unwrap_or_else(|| "none".into()),
         );
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             INVISIBLE_AX_FOCUS_MESSAGE,
             fields,
             BTreeMap::new(),
@@ -123,7 +123,7 @@ where
         fields.insert("action".into(), action.as_str().into());
         fields.insert("reason".into(), outcome.as_str().into());
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "layout ratio shortcut has no target",
             fields,
             BTreeMap::new(),
@@ -152,7 +152,7 @@ where
                 .into(),
         );
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             "Space switch failed",
             fields,
             BTreeMap::new(),
@@ -175,7 +175,7 @@ where
             format!("display has only {available} Spaces; requested index {index}"),
         );
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             "Space index out of range",
             fields,
             BTreeMap::new(),
@@ -186,7 +186,7 @@ where
         let mut fields = BTreeMap::new();
         fields.insert("reason".into(), reason);
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             message,
             fields,
             BTreeMap::new(),

@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain() {
@@ -11,16 +11,16 @@ fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain(
     // `adoptExisting = false` baseline closes only the windows that already
     // existed. A rule installed later would treat the new window as existing
     // too, which is a different case (covered by the next test).
-    host.set_rule_set(slat_domain::RuleSet {
+    host.set_rule_set(slat_platform_api::legacy::RuleSet {
         enabled: true,
         adopt_existing: false,
-        rules: vec![slat_domain::WindowRule {
+        rules: vec![slat_platform_api::legacy::WindowRule {
             name: Some("float synthetic".into()),
-            matches: slat_domain::RuleMatch {
+            matches: slat_platform_api::legacy::RuleMatch {
                 app_name: Some("Synthetic".into()),
                 ..Default::default()
             },
-            action: slat_domain::RuleAction::Floating,
+            action: slat_platform_api::legacy::RuleAction::Floating,
         }],
     });
     host.start();
@@ -61,16 +61,16 @@ fn adopt_existing_false_keeps_a_pre_existing_window_out_of_the_fast_path() {
     // The window exists before the daemon's rule baseline is taken, so
     // `adoptExisting = false` must leave it to the ordinary classifier rather
     // than let the fast path apply a rule to it on a re-announcement.
-    host.set_rule_set(slat_domain::RuleSet {
+    host.set_rule_set(slat_platform_api::legacy::RuleSet {
         enabled: true,
         adopt_existing: false,
-        rules: vec![slat_domain::WindowRule {
+        rules: vec![slat_platform_api::legacy::WindowRule {
             name: Some("ignore".into()),
-            matches: slat_domain::RuleMatch {
+            matches: slat_platform_api::legacy::RuleMatch {
                 app_name: Some("Synthetic".into()),
                 ..Default::default()
             },
-            action: slat_domain::RuleAction::Ignore,
+            action: slat_platform_api::legacy::RuleAction::Ignore,
         }],
     });
     host.start();
@@ -122,7 +122,7 @@ fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write(
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
     assert!(
@@ -148,8 +148,8 @@ fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write(
 
     // Later reconciles do not let the classifier pull it back in, and the
     // decision is not replayed.
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -175,7 +175,7 @@ fn a_window_with_no_matching_rule_behaves_exactly_like_today() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
@@ -210,7 +210,7 @@ fn the_first_matching_rule_wins_and_later_rules_do_not_apply() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
     let decisions = rule_diagnostics(&diagnostics);
@@ -253,7 +253,7 @@ fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
         .bundle_ids
         .insert(pid, Err(ReadError::Timeout("NSRunningApplication".into())));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         managed_layers(&host, WindowId(2)),
         (true, false),
@@ -267,7 +267,7 @@ fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
         .borrow_mut()
         .bundle_ids
         .insert(pid, Ok(Some("com.example.rules".into())));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -300,7 +300,7 @@ fn a_definite_absent_bundle_id_is_a_no_match_and_is_not_retried() {
         .bundle_ids
         .insert(pid, Ok(None));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(matches!(
         host.rule_ledgers.decisions.get(LogicalWindowId(2)),
@@ -329,7 +329,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(host.rule_ledgers.decisions.contains(LogicalWindowId(2)));
     assert_eq!(
         host.spaces.rule_class_override(LogicalWindowId(2)),
@@ -341,7 +341,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .borrow_mut()
         .windows
         .retain(|window| window.id() != WindowId(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(!host.rule_ledgers.decisions.contains(LogicalWindowId(2)));
     assert_eq!(host.spaces.rule_class_override(LogicalWindowId(2)), None);
 }
@@ -370,7 +370,7 @@ fn a_disabled_rule_set_evaluates_nothing() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
@@ -402,7 +402,7 @@ fn a_title_regex_rule_reads_only_current_facts() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
 
     // A different current title stops matching; the recorded decision keeps
@@ -415,7 +415,7 @@ fn a_title_regex_rule_reads_only_current_facts() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .title = Some("Renamed".into());
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
 }
 
@@ -439,7 +439,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
     minimized.is_minimized = true;
     minimized.window.is_on_screen = false;
     desktop.state().borrow_mut().windows.push(minimized);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // Q16: a minimized window is still a match candidate; the move waits.
     assert!(desktop.state().borrow().space_moves.is_empty());
@@ -472,7 +472,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
         .unwrap()
         .window
         .is_on_screen = true;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))],
@@ -484,7 +484,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -521,7 +521,7 @@ fn a_background_space_window_never_gets_a_decision_or_first_seen_claim() {
         state.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
         state.window_spaces.insert(WindowId(3), vec![SpaceId(1)]);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         !host.rule_ledgers.decisions.contains(LogicalWindowId(2)),

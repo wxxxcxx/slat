@@ -45,7 +45,7 @@ fn multi_display_sync_restores_the_space_the_pass_started_on_when_the_active_dis
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.current_space(),
@@ -73,7 +73,7 @@ fn multi_display_sync_prefers_the_active_display_space_over_the_starting_space()
     host.spaces.ensure_space(SpaceId(8));
     host.spaces.switch_space(SpaceId(8));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.current_space(),
@@ -95,7 +95,7 @@ fn multi_display_sync_falls_back_to_the_active_space_reader_when_the_starting_sp
     host.spaces.switch_space(SpaceId(7));
     world.borrow_mut().space = SpaceId(10);
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.current_space(),
@@ -119,7 +119,7 @@ fn multi_display_sync_diagnoses_a_restore_with_no_readable_space() {
     world.borrow_mut().fail_active_space = true;
     diagnostics.0.borrow_mut().clear();
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.current_space(),

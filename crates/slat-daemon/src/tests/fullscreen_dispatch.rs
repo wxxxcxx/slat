@@ -1,6 +1,6 @@
 use crate::rpc::fullscreen_response;
-use slat_domain::{EngineCommandResult, FullscreenOutcome};
 use slat_ipc::RPCMethod;
+use slat_platform_api::legacy::{EngineCommandResult, FullscreenOutcome};
 
 #[test]
 fn fullscreen_rpc_methods_map_to_their_engine_commands() {

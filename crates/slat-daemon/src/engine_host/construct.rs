@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::FrameAnimationSpec;
+use slat_platform_api::legacy::FrameAnimationSpec;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -49,15 +49,17 @@ where
         // disabled switch or a zero `layoutTransitionDurationMs` resolves to
         // no spec and to `InstantPresentation`.
         let frame_animation_spec = FrameAnimationSpec::from_layout_config(&config);
-        let presentation: Box<dyn slat_domain::InterruptibleLayoutPresentation> =
+        let presentation: Box<dyn slat_platform_api::legacy::InterruptibleLayoutPresentation> =
             if frame_animation_spec.is_some() {
-                Box::new(slat_domain::NativeAnim::default())
+                Box::new(slat_platform_api::legacy::NativeAnim::default())
             } else {
-                Box::new(slat_domain::InstantPresentation)
+                Box::new(slat_platform_api::legacy::InstantPresentation)
             };
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
-            slat_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
+            slat_platform_api::legacy::StandInControlsPresentationSpec::from_config(
+                &config.standin_controls,
+            );
         // The Space Toast is resolved per landing, not once at startup: a
         // `toast.enabled`/`durationMs` change applies without a restart. The
         // edge starts empty, so the startup Space is not announced.
@@ -85,7 +87,7 @@ where
                 BTreeMap::new(),
             ));
         }
-        let own_pid = slat_domain::ProcessId(std::process::id() as i32);
+        let own_pid = slat_platform_api::legacy::ProcessId(std::process::id() as i32);
         let mut engine_config = slat_engine::EngineConfig::new(own_pid);
         // Ticket 07a1: live geometry writes run through `Engine::converge`
         // from the derived desired state; the legacy test seam keeps the old
@@ -306,7 +308,7 @@ where
         let HotkeyCommand::SwitchSpace(target) = &binding.command else {
             return false;
         };
-        match slat_domain::resolve_space_target_from(
+        match slat_platform_api::legacy::resolve_space_target_from(
             displays,
             focus_display_id,
             target,
@@ -327,9 +329,9 @@ where
         let displays = self.desktop.displays().ok()?;
         let focus_display = self.focus_display(&displays)?;
         let step = if steps > 0 {
-            slat_domain::SpaceStep::Next
+            slat_platform_api::legacy::SpaceStep::Next
         } else {
-            slat_domain::SpaceStep::Prev
+            slat_platform_api::legacy::SpaceStep::Prev
         };
         let mut cursor = self
             .space_switch
@@ -342,8 +344,13 @@ where
             })
             .or(focus_display.current_space)?;
         for _ in 0..steps.unsigned_abs() {
-            cursor = slat_domain::adjacent_space_with_wrap(&focus_display, cursor, step, wrap)
-                .unwrap_or(cursor);
+            cursor = slat_platform_api::legacy::adjacent_space_with_wrap(
+                &focus_display,
+                cursor,
+                step,
+                wrap,
+            )
+            .unwrap_or(cursor);
         }
         Some(cursor)
     }

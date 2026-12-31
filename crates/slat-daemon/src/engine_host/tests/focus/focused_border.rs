@@ -2,7 +2,7 @@
 //! on a managed tiling window of the current Space.
 
 use super::super::*;
-use slat_domain::{BackdropState, BackdropSurfaceKey};
+use slat_platform_api::legacy::{BackdropState, BackdropSurfaceKey};
 
 fn focused_border_host() -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -19,7 +19,9 @@ fn focused_border_host() -> (
     (host, world, standins, interaction)
 }
 
-fn focused_last(world: &Rc<RefCell<TestWorld>>) -> Option<slat_domain::BackdropSurface> {
+fn focused_last(
+    world: &Rc<RefCell<TestWorld>>,
+) -> Option<slat_platform_api::legacy::BackdropSurface> {
     world
         .borrow()
         .backdrop

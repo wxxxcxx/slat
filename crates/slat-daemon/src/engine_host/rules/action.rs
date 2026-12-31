@@ -1,4 +1,5 @@
 use super::*;
+use slat_platform_api::legacy as domain;
 
 /// Why a rule's Space target has no answer yet.
 #[derive(Debug)]
@@ -20,7 +21,7 @@ where
         &mut self,
         window_id: WindowId,
         decision: &RuleDecision,
-        live: &slat_domain::LiveWindow,
+        live: &domain::LiveWindow,
     ) {
         let RuleDecision::Matched {
             rule,
@@ -145,7 +146,7 @@ where
         // Resolve the index on the display the rule was decided on, not on
         // wherever the window sits now: a user drag to another display must not
         // turn that display's matching ordinal into the rule's target.
-        let Some(window_display) = slat_domain::owner_display(displays, origin) else {
+        let Some(window_display) = domain::owner_display(displays, origin) else {
             return false;
         };
         matches!(
@@ -261,7 +262,7 @@ where
             return;
         }
         for display in moved_displays {
-            self.apply_layout_for(&display, slat_domain::PassOrigin::Background);
+            self.apply_layout_for(&display, domain::PassOrigin::Background);
         }
     }
 
@@ -284,7 +285,7 @@ where
                 .mark_dirty(slat_engine::DirtyReason::SpaceChanged);
             return false;
         }
-        self.apply_layout_for(target_display, slat_domain::PassOrigin::Background);
+        self.apply_layout_for(target_display, domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
@@ -372,10 +373,10 @@ where
         engine_space: Option<SpaceId>,
     ) -> Option<DisplayInfo> {
         live_spaces
-            .and_then(|spaces| slat_domain::owner_display_for_any(displays, spaces).cloned())
+            .and_then(|spaces| domain::owner_display_for_any(displays, spaces).cloned())
             .or_else(|| {
                 engine_space
-                    .and_then(|space| slat_domain::owner_display(displays, space))
+                    .and_then(|space| domain::owner_display(displays, space))
                     .cloned()
             })
             .or_else(|| self.focus_display(displays))
@@ -388,17 +389,17 @@ where
     /// (ADR-0032). `index` is the window's Owner Display's own ordinal.
     pub(in crate::engine_host) fn resolve_rule_space_target(
         &self,
-        target: slat_domain::RuleSpaceTarget,
+        target: domain::RuleSpaceTarget,
         window_display: &DisplayInfo,
         displays: &[DisplayInfo],
     ) -> Result<(SpaceId, DisplayInfo), RuleTargetError> {
         match target {
-            slat_domain::RuleSpaceTarget::Id(space) => {
+            domain::RuleSpaceTarget::Id(space) => {
                 // Mirrors `resolve_space_target`'s Id branch; it cannot reuse
                 // it verbatim because only the rule path must tell an
                 // unreadable inventory (Deferred) from a readable absence
                 // (Failed).
-                if let Some(display) = slat_domain::owner_display(displays, space) {
+                if let Some(display) = domain::owner_display(displays, space) {
                     return Ok((space, display.clone()));
                 }
                 if displays.is_empty() || displays.iter().any(|display| display.spaces.is_none()) {
@@ -412,14 +413,14 @@ where
                     space.0
                 )))
             }
-            slat_domain::RuleSpaceTarget::Index(index) => {
+            domain::RuleSpaceTarget::Index(index) => {
                 let Some(spaces) = window_display.spaces.as_ref() else {
                     return Err(RuleTargetError::Deferred(format!(
                         "display {} has no readable Space inventory",
                         window_display.id.0
                     )));
                 };
-                let Some(space) = slat_domain::space_at_index(window_display, index) else {
+                let Some(space) = domain::space_at_index(window_display, index) else {
                     return Err(RuleTargetError::Failed(format!(
                         "Space index out of range: display {} lists {} Spaces",
                         window_display.id.0,
@@ -487,8 +488,8 @@ where
         // Window titles are private facts: they never enter a diagnostic body.
         self.diagnostics.report(DiagnosticEvent::new(
             match application {
-                RuleApplication::Failed => slat_domain::DiagnosticLevel::Error,
-                _ => slat_domain::DiagnosticLevel::Notice,
+                RuleApplication::Failed => domain::DiagnosticLevel::Error,
+                _ => domain::DiagnosticLevel::Notice,
             },
             "window rule decision",
             fields,

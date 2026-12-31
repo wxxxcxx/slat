@@ -9,7 +9,7 @@
 
 use super::geometry::{occludes_below_normal_carrier, occludes_dragging_carrier};
 use super::read::HandleFrameReading;
-use slat_domain::{ProcessId, Rect};
+use slat_platform_api::legacy::{ProcessId, Rect};
 
 /// The one diagnostic message an unreadable window stack reports
 /// (`.scratch/overlay-reveal/spec.md` Q7).

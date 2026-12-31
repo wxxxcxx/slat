@@ -1,6 +1,8 @@
 use super::MacosPresentation;
-use crate::legacy::{BackdropPresenting, InteractionPresenting, ToastPresentationSpec, ToastText};
 use slat_core::{DisplayId, NodeId, Rect, SpaceId, SplitOrientation};
+use slat_platform_api::legacy::{
+    BackdropPresenting, InteractionPresenting, ToastPresentationSpec, ToastText,
+};
 use slat_platform_api::{
     BackdropState, BackdropSurface, BackdropSurfaceKey, PointerCursor, Presentation,
     SlotDragHandlePlacement, SplitDividerState, SplitHandlePlacement, ToastDisplayAnchor,
@@ -244,7 +246,7 @@ fn toast_presentation_carries_the_full_configured_style() {
     assert_eq!(got.fade_ms, 300);
     assert_eq!(
         got.position,
-        crate::legacy::ToastPosition::BottomRight,
+        slat_platform_api::legacy::ToastPosition::BottomRight,
         "the configured anchor crosses the seam"
     );
     assert!(!got.shadow.enabled, "shadow = false crosses the seam");
@@ -254,16 +256,20 @@ fn toast_presentation_carries_the_full_configured_style() {
     assert_eq!(got.stroke.width, 2.0);
     assert_eq!(
         got.stroke.color,
-        crate::legacy::BackdropColor::Semantic(crate::legacy::PresentationColor::Accent),
+        slat_platform_api::legacy::BackdropColor::Semantic(
+            slat_platform_api::legacy::PresentationColor::Accent
+        ),
         "the configured stroke colour crosses the seam"
     );
     assert_eq!(
         got.color,
-        crate::legacy::BackdropColor::Semantic(crate::legacy::PresentationColor::Label)
+        slat_platform_api::legacy::BackdropColor::Semantic(
+            slat_platform_api::legacy::PresentationColor::Label
+        )
     );
     assert_eq!(
         got.background,
-        crate::legacy::BackdropColor::Rgba(10, 20, 30, 0xCC)
+        slat_platform_api::legacy::BackdropColor::Rgba(10, 20, 30, 0xCC)
     );
     assert_eq!(got.background_alpha, 0.5);
     assert_eq!(got.corner_radius, 11.0);
@@ -276,7 +282,7 @@ fn toast_presentation_carries_the_full_configured_style() {
     assert_eq!(got.min_font_size, 18.0);
     assert_eq!(got.line_height_ratio, 1.2);
     assert_eq!(got.width_ratio, 0.55);
-    assert_eq!(got.easing, crate::legacy::ToastEasing::Linear);
+    assert_eq!(got.easing, slat_platform_api::legacy::ToastEasing::Linear);
 }
 
 #[test]

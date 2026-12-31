@@ -1,7 +1,7 @@
 //! Stand-in clicks: Space membership, activation and the press lifecycle.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
@@ -26,7 +26,7 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     world.borrow_mut().hit_test_order.clear();
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: pointer,
     });
@@ -207,7 +207,7 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
         LogicalWindowId(1),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
-            best_capture_size: slat_domain::Size::new(800.0, 400.0),
+            best_capture_size: slat_platform_api::legacy::Size::new(800.0, 400.0),
         },
     );
     let (mut host, world, _diagnostics) = host_with_state_and_config(

@@ -41,7 +41,8 @@ pub(crate) fn probe_window_chain_space_move(
         spaces
             .iter()
             .find(|space| {
-                space.id != source_space && space.kind == slat_domain::SpaceType::UserDesktop
+                space.id != source_space
+                    && space.kind == slat_platform_api::legacy::SpaceType::UserDesktop
             })
             .map(|space| space.id)
     }) else {
@@ -50,18 +51,18 @@ pub(crate) fn probe_window_chain_space_move(
         ));
     };
     match desktop.move_windows_to_space(&[anchor], target_space) {
-        slat_domain::WindowSpaceMoveOutcome::Unsupported => {
+        slat_platform_api::legacy::WindowSpaceMoveOutcome::Unsupported => {
             return Ok(ProbeOutcome::Skipped(
                 "split Container Space move bridge is unavailable during anchor setup".into(),
             ));
         }
-        slat_domain::WindowSpaceMoveOutcome::Failed => {
+        slat_platform_api::legacy::WindowSpaceMoveOutcome::Failed => {
             return Err(ProbeFailure::Failed(
                 "split Container Space move could not place the target anchor".into(),
             ));
         }
-        slat_domain::WindowSpaceMoveOutcome::Dispatched
-        | slat_domain::WindowSpaceMoveOutcome::Indeterminate => {}
+        slat_platform_api::legacy::WindowSpaceMoveOutcome::Dispatched
+        | slat_platform_api::legacy::WindowSpaceMoveOutcome::Indeterminate => {}
     }
     wait_for_moved_membership(desktop, &[anchor], source_space, target_space)?;
     let daemon = std::env::var_os("SLAT_RUST_DAEMON_PATH")
@@ -228,8 +229,8 @@ pub(crate) fn probe_window_chain_space_move(
     let _ = desktop.switch_space(
         source_space,
         &display.id,
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     let _ = fs::remove_file(&socket);
@@ -240,7 +241,7 @@ fn spawn_split_space_daemon(
     daemon: &Path,
     window_ids: &[WindowId; 2],
     anchor: WindowId,
-    target_space: slat_domain::SpaceId,
+    target_space: slat_platform_api::legacy::SpaceId,
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {

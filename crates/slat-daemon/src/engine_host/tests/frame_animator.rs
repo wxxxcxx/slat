@@ -4,7 +4,7 @@
 //! timeline behaviour.
 
 use super::*;
-use slat_domain::{FrameAnimationSpec, LogicalWindowId};
+use slat_platform_api::legacy::{FrameAnimationSpec, LogicalWindowId};
 use std::time::{Duration, Instant};
 
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
@@ -215,7 +215,7 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
     let logical = LogicalWindowId(u64::from(id.0));
     let pass = PassFacts {
         origin: PassOrigin::Command,
-        space_visibility: slat_domain::SpaceVisibility::Visible,
+        space_visibility: slat_platform_api::legacy::SpaceVisibility::Visible,
         screen_bounds: screen,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -227,7 +227,7 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
         &pass,
         WindowLimits::unconstrained(),
         false,
-        slat_domain::LayoutChangeKind::TargetChanged,
+        slat_platform_api::legacy::LayoutChangeKind::TargetChanged,
     );
     assert!(matches!(decision, PresentationDecision::Begin { .. }));
     host.presentation.began(&[PresentationBegin {
@@ -236,8 +236,11 @@ fn a_settled_pass_leaves_an_in_flight_window_alone() {
         to,
     }]);
     // A stand-in must exist for the flight to start on the timeline.
-    host.standins
-        .present(logical, from, slat_domain::StandInContent::Snapshot(None));
+    host.standins.present(
+        logical,
+        from,
+        slat_platform_api::legacy::StandInContent::Snapshot(None),
+    );
     host.fly_pending_stand_in_flights(now);
     assert!(host.stand_in_frame_animation(logical).is_some());
     world.borrow_mut().write_axes.clear();
@@ -307,7 +310,7 @@ fn both_switches_off_mean_zero_frame_writes() {
         world.borrow_mut().write_axes.clear();
         world.borrow_mut().events.borrow_mut().clear();
         standins.stand_in_frames.borrow_mut().clear();
-        host.apply_layout_for(&display, slat_domain::PassOrigin::Command);
+        host.apply_layout_for(&display, slat_platform_api::legacy::PassOrigin::Command);
         assert!(
             host.active_stand_in_flight_windows().is_empty(),
             "no stand-in timeline starts"
@@ -339,7 +342,7 @@ fn an_animated_pass_defers_the_write_to_the_timeline() {
     // target slots and enter stand-in flights.
     let mut resized = display.clone();
     resized.visible_frame.size.width -= 120.0;
-    host.apply_layout_for(&resized, slat_domain::PassOrigin::Command);
+    host.apply_layout_for(&resized, slat_platform_api::legacy::PassOrigin::Command);
     assert!(
         !host.presentation.is_idle(),
         "the pass hands changed windows to stand-in flights"

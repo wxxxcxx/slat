@@ -7,8 +7,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+slat-platform-api = { path = "../slat-platform-api" }
 saphyr-parser.workspace = true
-slat-domain = { path = "../slat-domain" }
 toml_edit.workspace = true
 
 [lints]

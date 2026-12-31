@@ -1,7 +1,7 @@
 //! Fullscreen Spaces: moves, the grace window and startup retries.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// §6.3 / Q11: a target display showing a native fullscreen Space refuses the
 /// move with its own outcome and touches nothing. The full screen picture must
@@ -38,12 +38,12 @@ fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() 
     let focus_owner_before = host.focus_owner();
 
     for target in [
-        slat_domain::DisplayTarget::Direction(FocusDirection::Right),
-        slat_domain::DisplayTarget::Id(DisplayId("right".into())),
+        slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
+        slat_platform_api::legacy::DisplayTarget::Id(DisplayId("right".into())),
     ] {
         assert_eq!(
             host.move_focused_container_to_display(target, true),
-            slat_domain::ContainerMoveOutcome::TargetSpaceFullscreen
+            slat_platform_api::legacy::ContainerMoveOutcome::TargetSpaceFullscreen
         );
     }
 
@@ -82,7 +82,7 @@ fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
             event.message == "standin control action"
                 && event.fields.get("control").map(String::as_str) == Some("fullscreen")
                 && event.fields.get("action").map(String::as_str) == Some("grace-expired")
-                && event.level == slat_domain::DiagnosticLevel::Error
+                && event.level == slat_platform_api::legacy::DiagnosticLevel::Error
         }),
         "a fullscreen no fact confirmed is an Error, unlike close or minimize"
     );
@@ -138,7 +138,7 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
 
     world.borrow_mut().windows[0].is_full_screen = true;
     host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         !host
@@ -162,7 +162,7 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
     let reads_before = world.borrow().control_capability_reads;
     world.borrow_mut().windows[0].is_full_screen = false;
     host.on_window_fact(WindowFactChange::Restored(WindowId(1)));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         standins
@@ -200,7 +200,7 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
     let writes_before = writer.writes().borrow().len();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // Q16 and ticket 06: `ignore`/`floating` are class overrides, not window
     // writes, so they apply while the window is fullscreen. Slat never exits
@@ -249,7 +249,7 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -273,7 +273,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // Q16: the window matches, but a move waits for writability. Slat never
     // exits full screen on its own and never writes a Space move. An
@@ -302,7 +302,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // The writable pass dispatches exactly one move and waits for readback.
     assert_eq!(
@@ -314,7 +314,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -349,7 +349,7 @@ fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -370,7 +370,7 @@ fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
         let mut state = desktop_state.borrow_mut();
         state.windows[0].is_full_screen = false;
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))]
@@ -380,12 +380,12 @@ fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 }
 
@@ -430,7 +430,7 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Deferred)
@@ -447,7 +447,7 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         state.displays[0].current_space = Some(SpaceId(1));
         state.current_space = SpaceId(1);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))],
@@ -459,7 +459,7 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
@@ -468,6 +468,6 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         host.spaces.window_space(LogicalWindowId(1)),
         Some(SpaceId(2))
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 }

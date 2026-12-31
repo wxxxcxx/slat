@@ -1,7 +1,9 @@
 //! Background `UserDesktop` Space instant pre-layout (Item 213 ticket 03).
 
 use super::super::*;
-use slat_domain::{LogicalWindowId, OffSpaceWindowFacts, Reach, SpaceType, StandInMode, WriteKind};
+use slat_platform_api::legacy::{
+    LogicalWindowId, OffSpaceWindowFacts, Reach, SpaceType, StandInMode, WriteKind,
+};
 
 fn background_window(id: u32) -> LiveWindow {
     let mut live = live_window(WindowId(id));
@@ -9,7 +11,7 @@ fn background_window(id: u32) -> LiveWindow {
     live
 }
 
-fn standard_facts(min_size: Option<slat_domain::Size>) -> OffSpaceWindowFacts {
+fn standard_facts(min_size: Option<slat_platform_api::legacy::Size>) -> OffSpaceWindowFacts {
     OffSpaceWindowFacts {
         role: Some("AXWindow".into()),
         subrole: Some("AXStandardWindow".into()),
@@ -117,7 +119,7 @@ fn background_narrow_window_presents_on_space_before_parking() {
         &[background_window(3)],
         vec![(
             WindowId(3),
-            standard_facts(Some(slat_domain::Size::new(1200.0, 900.0))),
+            standard_facts(Some(slat_platform_api::legacy::Size::new(1200.0, 900.0))),
         )],
         standins.clone(),
     );
@@ -167,7 +169,7 @@ fn failed_present_on_space_skips_park_and_queues_pending_rebuild() {
         &[background_window(3)],
         vec![(
             WindowId(3),
-            standard_facts(Some(slat_domain::Size::new(1200.0, 900.0))),
+            standard_facts(Some(slat_platform_api::legacy::Size::new(1200.0, 900.0))),
         )],
         standins.clone(),
     );
@@ -216,7 +218,7 @@ fn presented_standin_lets_the_unpark_arm_park_without_present_on_space() {
             .insert_into_space(space, logical, display.visible_frame, FocusOwner::None)
     );
     let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let offscreen = slat_domain::calculate_offscreen_rect(
+    let offscreen = slat_platform_api::legacy::calculate_offscreen_rect(
         proxy_rect.size,
         display.visible_frame,
         host.spaces.config().offscreen_corner,
@@ -267,7 +269,7 @@ fn prefilled_gate_is_overwritten_when_present_on_space_refuses() {
         &[background_window(3)],
         vec![(
             WindowId(3),
-            standard_facts(Some(slat_domain::Size::new(1200.0, 900.0))),
+            standard_facts(Some(slat_platform_api::legacy::Size::new(1200.0, 900.0))),
         )],
         standins.clone(),
     );
@@ -281,7 +283,7 @@ fn prefilled_gate_is_overwritten_when_present_on_space_refuses() {
             .insert_into_space(space, logical, display.visible_frame, FocusOwner::None)
     );
     let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let offscreen = slat_domain::calculate_offscreen_rect(
+    let offscreen = slat_platform_api::legacy::calculate_offscreen_rect(
         proxy_rect.size,
         display.visible_frame,
         host.spaces.config().offscreen_corner,
@@ -293,7 +295,7 @@ fn prefilled_gate_is_overwritten_when_present_on_space_refuses() {
     host.bg_pipeline.seed_hydrated_facts(
         space,
         WindowId(3),
-        standard_facts(Some(slat_domain::Size::new(1200.0, 900.0))),
+        standard_facts(Some(slat_platform_api::legacy::Size::new(1200.0, 900.0))),
     );
     host.standins
         .present(logical, proxy_rect, StandInContent::Snapshot(None));
@@ -374,10 +376,10 @@ fn background_layout_retries_a_deviated_origin_after_cooldown_then_applies() {
         "the due retry writes the target origin again"
     );
     assert!(
-        world
-            .borrow()
-            .write_axes
-            .contains(&(WindowId(3), slat_domain::WriteAxes::PositionOnly)),
+        world.borrow().write_axes.contains(&(
+            WindowId(3),
+            slat_platform_api::legacy::WriteAxes::PositionOnly
+        )),
         "the retry sees the compositor mismatch and narrows to position: target={target:?} axes={:?}",
         world.borrow().write_axes
     );
@@ -485,11 +487,11 @@ fn fullscreen_app_spaces_are_never_pre_layouted() {
         let mut state = world.borrow_mut();
         let mut display = single_display_with_spaces(7, 8);
         display.spaces = Some(vec![
-            slat_domain::SpaceInfo {
+            slat_platform_api::legacy::SpaceInfo {
                 id: SpaceId(7),
                 kind: SpaceType::UserDesktop,
             },
-            slat_domain::SpaceInfo {
+            slat_platform_api::legacy::SpaceInfo {
                 id: SpaceId(8),
                 kind: SpaceType::FullscreenApp,
             },
@@ -615,7 +617,10 @@ fn background_narrow_slot_uses_desktop_limits_when_ax_min_is_missing() {
         state.displays = vec![display];
         state.limits.insert(
             WindowId(3),
-            WindowLimits::from_sizes(Some(slat_domain::Size::new(626.0, 469.0)), None),
+            WindowLimits::from_sizes(
+                Some(slat_platform_api::legacy::Size::new(626.0, 469.0)),
+                None,
+            ),
         );
     }
     host.start();

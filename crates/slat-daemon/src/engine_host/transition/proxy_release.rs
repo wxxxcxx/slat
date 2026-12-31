@@ -5,7 +5,7 @@ impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
-    G: slat_domain::DiagnosticsReporting,
+    G: slat_platform_api::legacy::DiagnosticsReporting,
     S: crate::standin_host::StandInHostPort,
 {
     /// Compute the real window's target rect when releasing a parked proxy
@@ -62,7 +62,8 @@ where
         target: Rect,
         now: Instant,
     ) {
-        let animation_enabled = slat_domain::is_layout_animation_enabled(self.spaces.config());
+        let animation_enabled =
+            slat_platform_api::legacy::is_layout_animation_enabled(self.spaces.config());
         let cover_present = self.standins.presented(window_id).is_some();
         let space_visible = self
             .spaces
@@ -80,7 +81,7 @@ where
                 window_id,
                 from,
                 target,
-                slat_domain::FlightIntent::ReleaseProxy,
+                slat_platform_api::legacy::FlightIntent::ReleaseProxy,
             );
             self.fly_pending_stand_in_flights(now);
             self.sync_transition_parking_suppression();

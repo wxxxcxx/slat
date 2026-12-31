@@ -1,7 +1,7 @@
 use super::handover::{
     HANDOVER_PAIRING_WINDOW, SPACE_SWITCH_SUPPRESSION_WINDOW, SpaceHandover, SpaceHandoverTracker,
 };
-use slat_domain::{ProcessId, SpaceId, SurfaceId, WindowId};
+use slat_platform_api::legacy::{ProcessId, SpaceId, SurfaceId, WindowId};
 use std::time::{Duration, Instant};
 
 fn surface(id: u32) -> SurfaceId {

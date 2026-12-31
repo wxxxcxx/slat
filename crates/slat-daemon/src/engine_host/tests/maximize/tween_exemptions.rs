@@ -23,7 +23,7 @@ fn maximize_entry_submits_target_and_parked_neighbour_writes_for_settlement() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -55,7 +55,7 @@ fn maximize_exit_submits_the_restored_target_write_for_settlement() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -65,7 +65,7 @@ fn maximize_exit_submits_the_restored_target_write_for_settlement() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
@@ -94,7 +94,7 @@ fn maximize_with_animation_disabled_submits_the_target_write_for_settlement() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 

@@ -5,7 +5,7 @@ use crate::accessibility::limits::{
     combine_window_limits_availability,
 };
 
-use crate::legacy::{ProcessId, ReadError, WindowLimits};
+use slat_platform_api::legacy::{ProcessId, ReadError, WindowLimits};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,8 +100,8 @@ fn unreadable_size_facts_leave_limits_unknown_without_panicking() {
     assert!(limits.any_unknown());
 
     let skylight = WindowLimits::from_sizes(
-        Some(crate::legacy::Size::new(320.0, 200.0)),
-        Some(crate::legacy::Size::new(5_000.0, 4_000.0)),
+        Some(slat_platform_api::legacy::Size::new(320.0, 200.0)),
+        Some(slat_platform_api::legacy::Size::new(5_000.0, 4_000.0)),
     );
     let mut merged = skylight;
     apply_attribute_limits(&mut merged, &facts);
@@ -116,8 +116,8 @@ fn unreadable_size_facts_leave_limits_unknown_without_panicking() {
 /// source, and one pending probe leaves the answer unknown.
 #[test]
 fn window_limits_availability_needs_both_attributes_to_conclude() {
-    use crate::legacy::WindowLimitsAvailability::{Accessibility, WindowServerOnly};
     use AttributeAvailability::{Available, Unknown, Unsupported};
+    use slat_platform_api::legacy::WindowLimitsAvailability::{Accessibility, WindowServerOnly};
 
     assert_eq!(
         combine_window_limits_availability(Unsupported, Unsupported),
@@ -133,11 +133,11 @@ fn window_limits_availability_needs_both_attributes_to_conclude() {
     );
     assert_eq!(
         combine_window_limits_availability(Unsupported, Unknown),
-        crate::legacy::WindowLimitsAvailability::Unknown
+        slat_platform_api::legacy::WindowLimitsAvailability::Unknown
     );
     assert_eq!(
         combine_window_limits_availability(Unknown, Unknown),
-        crate::legacy::WindowLimitsAvailability::Unknown
+        slat_platform_api::legacy::WindowLimitsAvailability::Unknown
     );
 }
 

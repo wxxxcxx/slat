@@ -2,7 +2,7 @@
 
 use super::host::{StandInHost, StandInHostPorts};
 use super::parking_lease::ParkingSuppressionOwner;
-use crate::legacy::{
+use slat_platform_api::legacy::{
     DiagnosticsReporting, DisplayAndSpaceReading, LogicalWindowId, SnapshotTarget, SpaceId,
     StandInContent, StandInPresenter, WindowId, WindowReading, WindowScreenshot, WindowWriteError,
     WindowWriting, WriteIntent,
@@ -15,67 +15,78 @@ struct NoopDesktop;
 impl WindowReading for NoopDesktop {
     fn windows(
         &self,
-        _filter: crate::legacy::WindowFilterOptions,
-        _display: Option<&crate::legacy::DisplayId>,
-    ) -> Result<Vec<crate::legacy::Window>, crate::legacy::ReadError> {
+        _filter: slat_platform_api::legacy::WindowFilterOptions,
+        _display: Option<&slat_platform_api::legacy::DisplayId>,
+    ) -> Result<Vec<slat_platform_api::legacy::Window>, slat_platform_api::legacy::ReadError> {
         Ok(Vec::new())
     }
     fn live_window(
         &self,
         _window_id: WindowId,
-    ) -> Result<Option<crate::legacy::LiveWindow>, crate::legacy::ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::LiveWindow>, slat_platform_api::legacy::ReadError>
+    {
         Ok(None)
     }
     fn size_limits(
         &self,
         _window_id: WindowId,
-    ) -> Result<crate::legacy::WindowLimits, crate::legacy::ReadError> {
-        Err(crate::legacy::ReadError::Unavailable(
+    ) -> Result<slat_platform_api::legacy::WindowLimits, slat_platform_api::legacy::ReadError> {
+        Err(slat_platform_api::legacy::ReadError::Unavailable(
             "no test desktop".into(),
         ))
     }
     fn focused_window(
         &self,
-    ) -> Result<Option<crate::legacy::LiveWindow>, crate::legacy::ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::LiveWindow>, slat_platform_api::legacy::ReadError>
+    {
         Ok(None)
     }
     fn window_ids_at(
         &self,
-        _point: crate::legacy::Point,
-    ) -> Result<Vec<WindowId>, crate::legacy::ReadError> {
+        _point: slat_platform_api::legacy::Point,
+    ) -> Result<Vec<WindowId>, slat_platform_api::legacy::ReadError> {
         Ok(Vec::new())
     }
 }
 
 impl DisplayAndSpaceReading for NoopDesktop {
-    fn displays(&self) -> Result<Vec<crate::legacy::DisplayInfo>, crate::legacy::ReadError> {
+    fn displays(
+        &self,
+    ) -> Result<Vec<slat_platform_api::legacy::DisplayInfo>, slat_platform_api::legacy::ReadError>
+    {
         Ok(Vec::new())
     }
     fn spaces(
         &self,
-        _display: &crate::legacy::DisplayId,
-    ) -> Result<Option<Vec<crate::legacy::SpaceId>>, crate::legacy::ReadError> {
+        _display: &slat_platform_api::legacy::DisplayId,
+    ) -> Result<Option<Vec<slat_platform_api::legacy::SpaceId>>, slat_platform_api::legacy::ReadError>
+    {
         Ok(None)
     }
     fn current_space(
         &self,
-        _display: &crate::legacy::DisplayId,
-    ) -> Result<Option<crate::legacy::SpaceId>, crate::legacy::ReadError> {
+        _display: &slat_platform_api::legacy::DisplayId,
+    ) -> Result<Option<slat_platform_api::legacy::SpaceId>, slat_platform_api::legacy::ReadError>
+    {
         Ok(None)
     }
     fn menu_bar_height(
         &self,
-        _display: &crate::legacy::DisplayId,
-    ) -> Result<Option<f64>, crate::legacy::ReadError> {
+        _display: &slat_platform_api::legacy::DisplayId,
+    ) -> Result<Option<f64>, slat_platform_api::legacy::ReadError> {
         Ok(None)
     }
-    fn active_space(&self) -> Result<Option<crate::legacy::SpaceId>, crate::legacy::ReadError> {
+    fn active_space(
+        &self,
+    ) -> Result<Option<slat_platform_api::legacy::SpaceId>, slat_platform_api::legacy::ReadError>
+    {
         Ok(None)
     }
     fn spaces_of_window(
         &self,
         _window_id: WindowId,
-    ) -> Result<Option<Vec<crate::legacy::SpaceId>>, crate::legacy::ReadError> {
+    ) -> Result<Option<Vec<slat_platform_api::legacy::SpaceId>>, slat_platform_api::legacy::ReadError>
+    {
         Ok(None)
     }
 }
@@ -83,13 +94,13 @@ impl DisplayAndSpaceReading for NoopDesktop {
 struct NoopDiagnostics;
 
 impl DiagnosticsReporting for NoopDiagnostics {
-    fn category(&self) -> crate::legacy::DiagnosticCategory {
-        crate::legacy::DiagnosticCategory::StandinSpace
+    fn category(&self) -> slat_platform_api::legacy::DiagnosticCategory {
+        slat_platform_api::legacy::DiagnosticCategory::StandinSpace
     }
-    fn is_enabled(&self, _level: crate::legacy::DiagnosticLevel) -> bool {
+    fn is_enabled(&self, _level: slat_platform_api::legacy::DiagnosticLevel) -> bool {
         false
     }
-    fn report(&self, _event: crate::legacy::DiagnosticEvent) {}
+    fn report(&self, _event: slat_platform_api::legacy::DiagnosticEvent) {}
 }
 
 struct NoopSnapshots;

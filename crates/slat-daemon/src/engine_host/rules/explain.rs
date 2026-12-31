@@ -92,7 +92,7 @@ where
                     .rule_ledgers
                     .first_window_for(live.window.pid)
                     .map(|first| logical == Some(first));
-                let mut facts = slat_domain::rule_facts_for_live_window(
+                let mut facts = slat_platform_api::legacy::rule_facts_for_live_window(
                     live,
                     bundle_id,
                     first_window.unwrap_or(true),
@@ -434,8 +434,8 @@ where
             fields.insert("reason".into(), detail.clone());
         }
         let level = match report.outcome.as_str() {
-            "moved" | "alreadyVisible" => slat_domain::DiagnosticLevel::Notice,
-            _ => slat_domain::DiagnosticLevel::Error,
+            "moved" | "alreadyVisible" => slat_platform_api::legacy::DiagnosticLevel::Notice,
+            _ => slat_platform_api::legacy::DiagnosticLevel::Error,
         };
         // Window titles are private facts: they never enter a diagnostic body.
         self.diagnostics.report(DiagnosticEvent::new(

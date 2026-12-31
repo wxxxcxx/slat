@@ -7,8 +7,8 @@ use super::divider::key_of;
 use super::read::HandleFrameReading;
 use super::reveal::OverlayReveal;
 use super::{Gesture, RevealChange, RevealContext, RevealUpdate};
-use slat_domain::LogicalWindowId;
-use slat_domain::{
+use slat_platform_api::legacy::LogicalWindowId;
+use slat_platform_api::legacy::{
     NodeId, Point, ProcessId, ReadError, Rect, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePlacement, SpaceId, SplitDividerState,
     SplitHandlePlacement, SplitOrientation, Window, WindowId, WindowLayer,

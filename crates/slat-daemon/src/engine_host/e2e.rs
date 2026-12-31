@@ -204,7 +204,7 @@ where
     #[cfg(debug_assertions)]
     pub(crate) fn seed_restore_probe_window_in_space(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         window_id: WindowId,
     ) {
         let Some(display) = self.target_display() else {

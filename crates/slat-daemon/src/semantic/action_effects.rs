@@ -11,7 +11,7 @@ use super::executor::{report_missing_surface, report_window_effect_error};
 use super::{EffectExecutionSummary, PlatformEffectExecutor, SemanticExecutionContext};
 use crate::identity::WindowIdentityRegistry;
 use slat_core::{LogicalWindowId, Notification, ProcessId, Rect};
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, SurfaceId, WindowControlState, WindowWriteError, WriteIntent,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -288,9 +288,11 @@ fn run_control_fallback(
     action: &str,
     surface: SurfaceId,
     ctx: &SemanticExecutionContext<'_>,
-    primary: impl FnOnce(&dyn slat_domain::WindowWriting) -> Result<(), WindowWriteError>,
+    primary: impl FnOnce(&dyn slat_platform_api::legacy::WindowWriting) -> Result<(), WindowWriteError>,
     already_settled: impl FnOnce(WindowControlState) -> bool,
-    button_fallback: impl FnOnce(&dyn slat_domain::WindowWriting) -> Result<(), WindowWriteError>,
+    button_fallback: impl FnOnce(
+        &dyn slat_platform_api::legacy::WindowWriting,
+    ) -> Result<(), WindowWriteError>,
 ) -> ControlFallbackOutcome {
     if primary(ctx.writer).is_ok() {
         return ControlFallbackOutcome::PrimaryOrAlreadySettled;

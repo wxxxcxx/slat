@@ -10,11 +10,15 @@ impl StandInSpaceFacts for KnownSpacesFacts<'_> {
         self.0.tiling_window_ids()
     }
 
-    fn window_space(&self, window: LogicalWindowId) -> Option<slat_domain::SpaceId> {
+    fn window_space(&self, window: LogicalWindowId) -> Option<slat_platform_api::legacy::SpaceId> {
         self.0.window_space(window)
     }
 
-    fn has_standin_proxy(&self, space: slat_domain::SpaceId, window: LogicalWindowId) -> bool {
+    fn has_standin_proxy(
+        &self,
+        space: slat_platform_api::legacy::SpaceId,
+        window: LogicalWindowId,
+    ) -> bool {
         self.0
             .layout_memory_for_space(space)
             .is_some_and(|memory| memory.has_standin_proxy(window))
@@ -22,7 +26,7 @@ impl StandInSpaceFacts for KnownSpacesFacts<'_> {
 
     fn cached_rebuild_rect(
         &self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         window: LogicalWindowId,
     ) -> Option<Rect> {
         self.0
@@ -32,9 +36,9 @@ impl StandInSpaceFacts for KnownSpacesFacts<'_> {
 
     fn cached_rebuild_target(
         &self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         window: LogicalWindowId,
-    ) -> Option<slat_domain::SnapshotTarget> {
+    ) -> Option<slat_platform_api::legacy::SnapshotTarget> {
         self.0
             .layout_memory_for_space(space)
             .and_then(|memory| memory.projected_snapshot_target(window))
@@ -129,7 +133,7 @@ where
     /// Which stand-ins stand in for a window the user can see.
     fn visible_window_ids(
         &self,
-        visible: &[(slat_domain::SpaceId, DisplayInfo)],
+        visible: &[(slat_platform_api::legacy::SpaceId, DisplayInfo)],
     ) -> BTreeSet<LogicalWindowId> {
         visible
             .iter()
@@ -148,7 +152,7 @@ where
 
     pub(in crate::engine_host) fn sync_standin_visibility(
         &mut self,
-        visible: &[(slat_domain::SpaceId, DisplayInfo)],
+        visible: &[(slat_platform_api::legacy::SpaceId, DisplayInfo)],
     ) {
         let visible_tiling = self.visible_window_ids(visible);
         self.standins.sync_visibility(&visible_tiling, false);
@@ -178,9 +182,9 @@ where
 
     pub(in crate::engine_host) fn reconcile_standin_spaces(
         &mut self,
-        visible: &[(slat_domain::SpaceId, DisplayInfo)],
+        visible: &[(slat_platform_api::legacy::SpaceId, DisplayInfo)],
     ) {
-        let visible_spaces: BTreeSet<slat_domain::SpaceId> =
+        let visible_spaces: BTreeSet<slat_platform_api::legacy::SpaceId> =
             visible.iter().map(|(space, _)| *space).collect();
         let animated = self.presentation.animated_windows();
         let facts = KnownSpacesFacts(&self.spaces);
@@ -199,7 +203,7 @@ where
     pub(in crate::engine_host) fn forget_windows_from_other_spaces_and_dismiss(
         &mut self,
         window_ids: &[LogicalWindowId],
-        keep: slat_domain::SpaceId,
+        keep: slat_platform_api::legacy::SpaceId,
     ) -> bool {
         for window_id in window_ids {
             if self

@@ -1,25 +1,28 @@
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 impl Default for TestDiagnostics {
     fn default() -> Self {
-        Self(Rc::default(), slat_domain::DiagnosticCategory::Diagnostics)
+        Self(
+            Rc::default(),
+            slat_platform_api::legacy::DiagnosticCategory::Diagnostics,
+        )
     }
 }
 
 impl TestDiagnostics {
-    pub(crate) fn with_category(category: slat_domain::DiagnosticCategory) -> Self {
+    pub(crate) fn with_category(category: slat_platform_api::legacy::DiagnosticCategory) -> Self {
         Self(Rc::default(), category)
     }
 }
 
 impl DiagnosticsReporting for TestDiagnostics {
-    fn category(&self) -> slat_domain::DiagnosticCategory {
+    fn category(&self) -> slat_platform_api::legacy::DiagnosticCategory {
         self.1
     }
 
-    fn is_enabled(&self, level: slat_domain::DiagnosticLevel) -> bool {
-        level != slat_domain::DiagnosticLevel::Debug
+    fn is_enabled(&self, level: slat_platform_api::legacy::DiagnosticLevel) -> bool {
+        level != slat_platform_api::legacy::DiagnosticLevel::Debug
     }
 
     fn report(&self, event: DiagnosticEvent) {

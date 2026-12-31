@@ -2,13 +2,13 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_disabled_or_missing_close_button_never_dispatches_close() {
     for availability in [
-        slat_domain::ControlAvailability::disabled(),
-        slat_domain::ControlAvailability::missing(),
+        slat_platform_api::legacy::ControlAvailability::disabled(),
+        slat_platform_api::legacy::ControlAvailability::missing(),
     ] {
         let (mut host, world, _standins, _diagnostics) = control_host();
         world.borrow_mut().control_capabilities.insert(
@@ -115,8 +115,8 @@ fn clicking_the_minimize_control_minimizes_without_moving_the_real_window() {
 #[test]
 fn a_disabled_or_missing_minimize_button_never_dispatches() {
     for availability in [
-        slat_domain::ControlAvailability::disabled(),
-        slat_domain::ControlAvailability::missing(),
+        slat_platform_api::legacy::ControlAvailability::disabled(),
+        slat_platform_api::legacy::ControlAvailability::missing(),
     ] {
         let (mut host, world, standins, _diagnostics) = control_host();
         world.borrow_mut().control_capabilities.insert(

@@ -1,7 +1,9 @@
 use super::refresh::{finish_resize, refresh_target};
 use super::types::{RefreshTarget, ResizeCompletion, SnapshotWorkerEvent};
-use crate::legacy::{Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading};
 use slat_platform_api::SnapshotWake;
+use slat_platform_api::legacy::{
+    Capture, DiagnosticsReporting, SnapshotTarget, WindowId, WindowReading,
+};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

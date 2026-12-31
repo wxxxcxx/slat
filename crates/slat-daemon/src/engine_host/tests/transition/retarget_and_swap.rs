@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// A second command while a park-path flight runs retargets the running
 /// flight from the stand-in's current target toward the newest layout
@@ -282,9 +282,11 @@ fn a_no_change_event_storm_presents_nothing() {
     standins.clear_flight_recordings();
 
     for _ in 0..8 {
-        host.on_system_event(slat_domain::SystemEvent::ApplicationActivated(ProcessId(0)));
+        host.on_system_event(
+            slat_platform_api::legacy::SystemEvent::ApplicationActivated(ProcessId(0)),
+        );
         host.on_tick();
-        host.on_system_event(slat_domain::SystemEvent::DisplaysChanged);
+        host.on_system_event(slat_platform_api::legacy::SystemEvent::DisplaysChanged);
         host.on_tick();
     }
 
@@ -344,7 +346,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
             display.visible_frame.size.height,
         );
     }
-    host.on_system_event(slat_domain::SystemEvent::DisplaysChanged);
+    host.on_system_event(slat_platform_api::legacy::SystemEvent::DisplaysChanged);
     host.on_tick();
 
     let writes = writer.writes().borrow().clone();
@@ -864,7 +866,7 @@ fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
 
     // Unplug the secondary display: the rescue must re-anchor the parked frame.
     desktop_state.borrow_mut().displays.remove(1);
-    host.on_system_event(slat_domain::SystemEvent::DisplaysChanged);
+    host.on_system_event(slat_platform_api::legacy::SystemEvent::DisplaysChanged);
     host.on_tick();
 
     let rescued = desktop_state

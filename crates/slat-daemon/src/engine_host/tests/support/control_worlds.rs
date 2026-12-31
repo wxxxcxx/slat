@@ -2,7 +2,7 @@
 //! cluster geometry, and the green control's menu.
 
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 // ---------------------------------------------------------------------------
 // Stand-in controls (ticket 01)
@@ -10,9 +10,9 @@ use slat_domain::LogicalWindowId;
 
 pub(crate) fn all_controls_enabled() -> StandInControlCapabilities {
     StandInControlCapabilities {
-        close: slat_domain::ControlAvailability::available(),
-        minimize: slat_domain::ControlAvailability::available(),
-        fullscreen: slat_domain::ControlAvailability::available(),
+        close: slat_platform_api::legacy::ControlAvailability::available(),
+        minimize: slat_platform_api::legacy::ControlAvailability::available(),
+        fullscreen: slat_platform_api::legacy::ControlAvailability::available(),
         is_full_screen: false,
     }
 }
@@ -91,7 +91,7 @@ pub(crate) fn minimize_control_center() -> Point {
     let layout = slat_platform_macos::standin_control_cluster(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         &StandInControl::ALL,
-        &slat_domain::StandInControlsPresentationSpec::default(),
+        &slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
     )
     .expect("the fixture stand-in fits the cluster");
     let button = layout
@@ -112,7 +112,7 @@ fn control_center(control: StandInControl) -> Point {
     let layout = slat_platform_macos::standin_control_cluster(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         &StandInControl::ALL,
-        &slat_domain::StandInControlsPresentationSpec::default(),
+        &slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
     )
     .expect("the fixture stand-in fits the cluster");
     let button = layout

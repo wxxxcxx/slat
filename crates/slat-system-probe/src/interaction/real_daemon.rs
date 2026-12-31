@@ -9,7 +9,7 @@ use crate::restore_probes::{
     wait_for_log_stage,
 };
 use crate::*;
-use slat_domain::{SplitHandlePlacement, SplitOrientation, WindowId};
+use slat_platform_api::legacy::{SplitHandlePlacement, SplitOrientation, WindowId};
 
 pub(crate) fn probe_split_handle_profile_lifecycle(
     desktop: &SystemDesktop,

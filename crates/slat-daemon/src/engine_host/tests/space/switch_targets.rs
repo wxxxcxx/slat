@@ -1,7 +1,7 @@
 //! Target resolution and platform mode for explicit and relative Space switches.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
@@ -29,13 +29,13 @@ fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
     host.start();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Noop
     );
 }
@@ -45,22 +45,22 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
     for (config, expected_mode) in [
         (
             LayoutConfig::default(),
-            slat_domain::SpaceSwitchAnimation::System,
+            slat_platform_api::legacy::SpaceSwitchAnimation::System,
         ),
         (
             LayoutConfig {
-                space_switch_animation: slat_domain::SpaceSwitchAnimation::Instant,
+                space_switch_animation: slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
                 ..LayoutConfig::default()
             },
-            slat_domain::SpaceSwitchAnimation::Instant,
+            slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
         ),
         (
             LayoutConfig {
-                space_switch_animation: slat_domain::SpaceSwitchAnimation::Stretch,
+                space_switch_animation: slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
                 space_stretch_duration_ms: 120,
                 ..LayoutConfig::default()
             },
-            slat_domain::SpaceSwitchAnimation::Stretch,
+            slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
         ),
     ] {
         let expected_duration_ms = config.space_stretch_duration_ms;
@@ -74,7 +74,7 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
         host.start();
 
         assert_eq!(
-            host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+            host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
             SpaceSwitchCommandOutcome::Switched
         );
         assert_eq!(world.borrow().space_switch_requests.len(), 1);
@@ -100,20 +100,24 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
 fn every_space_switch_mode_reaches_the_platform_with_its_configured_duration() {
     for (configured, mode, duration) in [
         // No new config keys: the default is the system transition.
-        (None, slat_domain::SpaceSwitchAnimation::System, 250),
         (
-            Some(slat_domain::SpaceSwitchAnimation::System),
-            slat_domain::SpaceSwitchAnimation::System,
+            None,
+            slat_platform_api::legacy::SpaceSwitchAnimation::System,
+            250,
+        ),
+        (
+            Some(slat_platform_api::legacy::SpaceSwitchAnimation::System),
+            slat_platform_api::legacy::SpaceSwitchAnimation::System,
             400,
         ),
         (
-            Some(slat_domain::SpaceSwitchAnimation::Stretch),
-            slat_domain::SpaceSwitchAnimation::Stretch,
+            Some(slat_platform_api::legacy::SpaceSwitchAnimation::Stretch),
+            slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
             120,
         ),
         (
-            Some(slat_domain::SpaceSwitchAnimation::Instant),
-            slat_domain::SpaceSwitchAnimation::Instant,
+            Some(slat_platform_api::legacy::SpaceSwitchAnimation::Instant),
+            slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
             250,
         ),
     ] {
@@ -135,7 +139,7 @@ fn every_space_switch_mode_reaches_the_platform_with_its_configured_duration() {
         host.start();
 
         assert_eq!(
-            host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+            host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
             SpaceSwitchCommandOutcome::Switched,
             "mode {mode:?}"
         );
@@ -167,14 +171,14 @@ fn space_index_switches_to_the_nth_space_and_an_out_of_range_index_fails_loudly(
     let reported = diagnostics.0.borrow().len();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Index(2)),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Index(2)),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Index(3)),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Index(3)),
         SpaceSwitchCommandOutcome::Failed
     );
     assert_eq!(
@@ -188,7 +192,10 @@ fn space_index_switches_to_the_nth_space_and_an_out_of_range_index_fails_loudly(
         .skip(reported)
         .find(|event| event.message == "Space index out of range")
         .expect("an out-of-range Space index leaves a diagnostic");
-    assert_eq!(failure.level, slat_domain::DiagnosticLevel::Error);
+    assert_eq!(
+        failure.level,
+        slat_platform_api::legacy::DiagnosticLevel::Error
+    );
     assert_eq!(failure.fields.get("display"), Some(&"main".to_string()));
     assert_eq!(failure.fields.get("requestedIndex"), Some(&"3".to_string()));
     assert_eq!(
@@ -241,16 +248,18 @@ fn switch_space_to_empty_secondary_space_keeps_focus_display_for_relative_target
     host.start();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(9))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(9))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Step(slat_domain::SpaceStep::Next)),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Step(
+            slat_platform_api::legacy::SpaceStep::Next
+        )),
         SpaceSwitchCommandOutcome::Noop
     );
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::StepWrap(
-            slat_domain::SpaceStep::Next
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::StepWrap(
+            slat_platform_api::legacy::SpaceStep::Next
         )),
         SpaceSwitchCommandOutcome::Switched
     );
@@ -306,7 +315,7 @@ fn switch_space_target_activates_the_window_the_focus_event_names() {
     let activated_before_switch = world.borrow().activated.len();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
@@ -315,12 +324,12 @@ fn switch_space_target_activates_the_window_the_focus_event_names() {
     );
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(7))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(7))),
         SpaceSwitchCommandOutcome::Switched
     );
     world.borrow_mut().reject_activation_for = Some(WindowId(4));
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::SwitchedFocusFailed
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
@@ -336,7 +345,7 @@ fn switch_space_platform_noop_commits_local_state_and_reports_switched() {
     world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Noop;
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
@@ -367,7 +376,9 @@ fn relative_space_switch_steps_onto_a_fullscreen_neighbour() {
     host.start();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Step(slat_domain::SpaceStep::Next)),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Step(
+            slat_platform_api::legacy::SpaceStep::Next
+        )),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(456)));
@@ -421,7 +432,9 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
     let activated_before_focus = world.borrow().activated.clone();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
@@ -440,7 +453,9 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
     let _ = host.request_reconcile();
     // Space 7 is the only Space its display lists, so a relative step wraps.
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Step(slat_domain::SpaceStep::Next)),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Step(
+            slat_platform_api::legacy::SpaceStep::Next
+        )),
         SpaceSwitchCommandOutcome::Noop
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));

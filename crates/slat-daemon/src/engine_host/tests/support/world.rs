@@ -15,7 +15,7 @@ pub(crate) struct TestWorld {
     pub(crate) limits: HashMap<WindowId, WindowLimits>,
     /// What the fake adapter reports for its size-limit source. `Unknown` by
     /// default so the diagnostic stays off unless a test asks for it.
-    pub(crate) window_limits_availability: slat_domain::WindowLimitsAvailability,
+    pub(crate) window_limits_availability: slat_platform_api::legacy::WindowLimitsAvailability,
     pub(crate) frames: HashMap<WindowId, Rect>,
     /// Frames of the last pinned snapshot generation. While a generation is
     /// pinned, live reads answer from these frames instead of `frames`, the
@@ -95,7 +95,7 @@ pub(crate) struct TestWorld {
     /// Proves the 60 Hz tick path never asks the system for focus.
     pub(crate) live_focus_reads: usize,
     pub(crate) fail_focused_now: bool,
-    pub(crate) latest_window_facts: HashMap<WindowId, slat_domain::WindowFact>,
+    pub(crate) latest_window_facts: HashMap<WindowId, slat_platform_api::legacy::WindowFact>,
     pub(crate) latest_focused: Option<WindowId>,
     pub(crate) window_move_outcome: WindowSpaceMoveOutcome,
     pub(crate) move_window_limit: Option<usize>,
@@ -103,7 +103,7 @@ pub(crate) struct TestWorld {
     pub(crate) window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
     pub(crate) space_switch_requests: Vec<(SpaceId, DisplayId)>,
     /// The transition mode the daemon passed to the platform for each request.
-    pub(crate) space_switch_modes: Vec<slat_domain::SpaceSwitchAnimation>,
+    pub(crate) space_switch_modes: Vec<slat_platform_api::legacy::SpaceSwitchAnimation>,
     pub(crate) space_switch_origins: Vec<Option<SpaceId>>,
     pub(crate) space_switch_durations_ms: Vec<u32>,
     /// Ordered desktop actions so a test can prove a Space switch happened
@@ -147,7 +147,7 @@ pub(crate) struct TestWorld {
     pub(crate) window_server_dead: BTreeSet<WindowId>,
     /// The axes each visible placement asked for, in order (Item #145 ticket
     /// 2), so a test can tell a position leg from a size leg.
-    pub(crate) write_axes: Vec<(WindowId, slat_domain::WriteAxes)>,
+    pub(crate) write_axes: Vec<(WindowId, slat_platform_api::legacy::WriteAxes)>,
     /// A write that returns success without changing the frame, the way an
     /// application accepts AXSize/AXPosition while a native full-screen
     /// transition owns its geometry.
@@ -172,7 +172,7 @@ pub(crate) struct TestWorld {
     pub(crate) reject_presses_for: Option<WindowId>,
     pub(crate) closed: Vec<WindowId>,
     /// The fake AppKit frontmost-application answer.
-    pub(crate) frontmost_application: Option<slat_domain::FrontmostApplication>,
+    pub(crate) frontmost_application: Option<slat_platform_api::legacy::FrontmostApplication>,
     pub(crate) fail_frontmost_application: bool,
     /// Pids the fake writer was asked to terminate, in order.
     pub(crate) terminated_pids: Vec<i32>,
@@ -183,7 +183,8 @@ pub(crate) struct TestWorld {
     pub(crate) destroy_space_outcome: Option<DestroySpaceOutcome>,
     pub(crate) move_space_outcome: Option<MoveSpaceOutcome>,
     /// Off-Space AX facts the fake remote reader answers per `(pid, window)`.
-    pub(crate) off_space_facts: HashMap<(ProcessId, WindowId), slat_domain::OffSpaceWindowFacts>,
+    pub(crate) off_space_facts:
+        HashMap<(ProcessId, WindowId), slat_platform_api::legacy::OffSpaceWindowFacts>,
     /// Windows whose off-Space read fails (cooldown/failure diagnostics tests).
     pub(crate) fail_off_space_for: BTreeSet<WindowId>,
     /// Every off-Space AX fact lookup the engine issued, in order.
@@ -197,7 +198,8 @@ impl Default for TestWorld {
         Self {
             windows: Vec::new(),
             limits: HashMap::new(),
-            window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+            window_limits_availability:
+                slat_platform_api::legacy::WindowLimitsAvailability::Unknown,
             frames: HashMap::new(),
             spaces: HashMap::new(),
             space: SpaceId(0),

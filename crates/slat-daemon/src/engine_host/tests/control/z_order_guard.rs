@@ -1,7 +1,7 @@
 //! The z-order guard that decides whether a stand-in click may land.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// ADR-0038 accepted that a handle pixel covered by a normal window is
 /// neither visible nor clickable. The panel's input shape no longer decides
@@ -21,7 +21,7 @@ fn a_click_delivered_elsewhere_does_not_start_a_handle_gesture() {
     let writes_before = world.borrow().writes;
     let interactive_before = world.borrow().interactive_writes;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
         point: split_point,
     });
@@ -67,7 +67,7 @@ fn a_click_delivered_elsewhere_does_not_start_a_handle_gesture() {
         "the armed pixel lies outside the source Slot's window rect"
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: slot_point,
     });
@@ -144,7 +144,7 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     }
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -249,7 +249,7 @@ fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
         .insert(WindowId(41), vec![SpaceId(8)]);
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -328,7 +328,7 @@ fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
         .insert(WindowId(42), vec![SpaceId(7)]);
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });

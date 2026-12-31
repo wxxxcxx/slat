@@ -86,7 +86,7 @@ pub(crate) fn host_with_state_components_and_stage_manager(
 ) {
     host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -94,20 +94,20 @@ pub(crate) fn host_with_state_components_and_stage_manager(
             },
             // The Floating overlay owns drag outlines; drag backdrop surfaces
             // exist only when a background tint is configured.
-            backdrop: slat_domain::BackdropConfig {
-                drag_source: slat_domain::BackdropStateConfig {
-                    background: slat_domain::BackdropColor::Rgba(1, 2, 3, 255),
-                    border: slat_domain::BackdropColor::None,
+            backdrop: slat_platform_api::legacy::BackdropConfig {
+                drag_source: slat_platform_api::legacy::BackdropStateConfig {
+                    background: slat_platform_api::legacy::BackdropColor::Rgba(1, 2, 3, 255),
+                    border: slat_platform_api::legacy::BackdropColor::None,
                 },
-                drag_target: slat_domain::BackdropStateConfig {
-                    background: slat_domain::BackdropColor::Rgba(4, 5, 6, 255),
-                    border: slat_domain::BackdropColor::None,
+                drag_target: slat_platform_api::legacy::BackdropStateConfig {
+                    background: slat_platform_api::legacy::BackdropColor::Rgba(4, 5, 6, 255),
+                    border: slat_platform_api::legacy::BackdropColor::None,
                 },
-                drag_target_active: slat_domain::BackdropStateConfig {
-                    background: slat_domain::BackdropColor::Rgba(7, 8, 9, 255),
-                    border: slat_domain::BackdropColor::None,
+                drag_target_active: slat_platform_api::legacy::BackdropStateConfig {
+                    background: slat_platform_api::legacy::BackdropColor::Rgba(7, 8, 9, 255),
+                    border: slat_platform_api::legacy::BackdropColor::None,
                 },
-                ..slat_domain::BackdropConfig::default()
+                ..slat_platform_api::legacy::BackdropConfig::default()
             },
             // Existing assertions describe the instant layout baseline; the
             // transition timeline has its own dedicated tests (ticket 02).
@@ -148,7 +148,7 @@ fn fresh_test_world() -> Rc<RefCell<TestWorld>> {
             (WindowId(1), WindowLimits::unconstrained()),
             (WindowId(2), WindowLimits::unconstrained()),
         ]),
-        window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+        window_limits_availability: slat_platform_api::legacy::WindowLimitsAvailability::Unknown,
         frames: HashMap::new(),
         spaces: HashMap::from([
             (WindowId(1), vec![SpaceId(7)]),
@@ -264,26 +264,26 @@ pub(crate) fn host_with_engine_writes() -> (
         diagnostics.clone(),
     );
     let config = LayoutConfig {
-        space_padding: slat_domain::LayoutPadding {
+        space_padding: slat_platform_api::legacy::LayoutPadding {
             top: 0.0,
             bottom: 0.0,
             left: 0.0,
             right: 0.0,
         },
-        backdrop: slat_domain::BackdropConfig {
-            drag_source: slat_domain::BackdropStateConfig {
-                background: slat_domain::BackdropColor::Rgba(1, 2, 3, 255),
-                border: slat_domain::BackdropColor::None,
+        backdrop: slat_platform_api::legacy::BackdropConfig {
+            drag_source: slat_platform_api::legacy::BackdropStateConfig {
+                background: slat_platform_api::legacy::BackdropColor::Rgba(1, 2, 3, 255),
+                border: slat_platform_api::legacy::BackdropColor::None,
             },
-            drag_target: slat_domain::BackdropStateConfig {
-                background: slat_domain::BackdropColor::Rgba(4, 5, 6, 255),
-                border: slat_domain::BackdropColor::None,
+            drag_target: slat_platform_api::legacy::BackdropStateConfig {
+                background: slat_platform_api::legacy::BackdropColor::Rgba(4, 5, 6, 255),
+                border: slat_platform_api::legacy::BackdropColor::None,
             },
-            drag_target_active: slat_domain::BackdropStateConfig {
-                background: slat_domain::BackdropColor::Rgba(7, 8, 9, 255),
-                border: slat_domain::BackdropColor::None,
+            drag_target_active: slat_platform_api::legacy::BackdropStateConfig {
+                background: slat_platform_api::legacy::BackdropColor::Rgba(7, 8, 9, 255),
+                border: slat_platform_api::legacy::BackdropColor::None,
             },
-            ..slat_domain::BackdropConfig::default()
+            ..slat_platform_api::legacy::BackdropConfig::default()
         },
         layout_transition_animation: false,
         ..LayoutConfig::default()

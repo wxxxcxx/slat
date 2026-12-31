@@ -2,17 +2,17 @@
 //! of the `Presentation` seam. Every paint value crosses unchanged; only the
 //! crate vocabulary differs.
 
-use slat_domain::{ToastPresentationSpec, ToastText};
+use slat_platform_api::legacy::{ToastPresentationSpec, ToastText};
 
 /// Translate a domain Toast scene into the platform-neutral semantic text of
 /// the `Presentation` seam. The copy, level and duration override cross
 /// unchanged; only the vocabulary changes crate.
 pub(super) fn api_toast_text(text: &ToastText) -> slat_platform_api::ToastText {
     let level = match text.level {
-        slat_domain::ToastLevel::Info => slat_platform_api::ToastLevel::Info,
-        slat_domain::ToastLevel::Success => slat_platform_api::ToastLevel::Success,
-        slat_domain::ToastLevel::Warning => slat_platform_api::ToastLevel::Warning,
-        slat_domain::ToastLevel::Error => slat_platform_api::ToastLevel::Error,
+        slat_platform_api::legacy::ToastLevel::Info => slat_platform_api::ToastLevel::Info,
+        slat_platform_api::legacy::ToastLevel::Success => slat_platform_api::ToastLevel::Success,
+        slat_platform_api::legacy::ToastLevel::Warning => slat_platform_api::ToastLevel::Warning,
+        slat_platform_api::legacy::ToastLevel::Error => slat_platform_api::ToastLevel::Error,
     };
     slat_platform_api::ToastText {
         primary: text.primary.clone(),
@@ -23,8 +23,10 @@ pub(super) fn api_toast_text(text: &ToastText) -> slat_platform_api::ToastText {
 }
 
 /// Translate one semantic colour value of the Toast style.
-fn api_toast_color(color: slat_domain::BackdropColor) -> slat_platform_api::ToastColor {
-    use slat_domain::{BackdropColor, PresentationColor};
+fn api_toast_color(
+    color: slat_platform_api::legacy::BackdropColor,
+) -> slat_platform_api::ToastColor {
+    use slat_platform_api::legacy::{BackdropColor, PresentationColor};
     match color {
         BackdropColor::None => slat_platform_api::ToastColor::None,
         BackdropColor::Semantic(PresentationColor::White) => slat_platform_api::ToastColor::White,
@@ -41,7 +43,7 @@ fn api_toast_color(color: slat_domain::BackdropColor) -> slat_platform_api::Toas
 /// semantic spec of the `Presentation` seam. Every paint value crosses
 /// unchanged; only the vocabulary changes crate.
 pub(super) fn api_toast_spec(spec: &ToastPresentationSpec) -> slat_platform_api::ToastSpec {
-    use slat_domain::{ToastEasing, ToastPosition};
+    use slat_platform_api::legacy::{ToastEasing, ToastPosition};
     let position = match spec.position {
         ToastPosition::TopLeft => slat_platform_api::ToastPosition::TopLeft,
         ToastPosition::TopCenter => slat_platform_api::ToastPosition::TopCenter,

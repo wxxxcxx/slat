@@ -8,7 +8,9 @@ use super::support::{
     focused_window, retained_focus_id, retained_focused, snapshot, snapshot_with_focused,
     snapshot_with_recent_fact,
 };
-use crate::legacy::{ProcessId, ReadError, RecentWindowSnapshot, WindowFactAge, WindowId};
+use slat_platform_api::legacy::{
+    ProcessId, ReadError, RecentWindowSnapshot, WindowFactAge, WindowId,
+};
 
 /// The real-machine stuck-snapshot case has no on-demand reproduction, so
 /// the probe needs this seam. It must stay bounded: a debug daemon that
@@ -185,7 +187,7 @@ fn recent_window_fact_survives_snapshot_invalidation() {
         request,
         snapshot_with_recent_fact(
             WindowId(7),
-            crate::legacy::Rect::new(10.0, 20.0, 30.0, 40.0),
+            slat_platform_api::legacy::Rect::new(10.0, 20.0, 30.0, 40.0),
             true
         )
     ));
@@ -193,13 +195,13 @@ fn recent_window_fact_survives_snapshot_invalidation() {
     assert_eq!(
         state.recent_window_fact(WindowId(7)),
         Some(RecentWindowFact {
-            frame: Some(crate::legacy::Rect::new(10.0, 20.0, 30.0, 40.0)),
+            frame: Some(slat_platform_api::legacy::Rect::new(10.0, 20.0, 30.0, 40.0)),
             is_full_screen: true,
             snapshot: RecentWindowSnapshot {
                 pid: ProcessId(1),
                 app_name: None,
                 title: None,
-                frame: Some(crate::legacy::Rect::new(10.0, 20.0, 30.0, 40.0)),
+                frame: Some(slat_platform_api::legacy::Rect::new(10.0, 20.0, 30.0, 40.0)),
                 is_on_screen: true,
                 is_minimized: false,
                 is_hidden: false,
@@ -222,7 +224,7 @@ fn recent_window_fact_uses_the_latest_published_generation() {
         first,
         snapshot_with_recent_fact(
             WindowId(7),
-            crate::legacy::Rect::new(10.0, 20.0, 30.0, 40.0),
+            slat_platform_api::legacy::Rect::new(10.0, 20.0, 30.0, 40.0),
             true
         )
     ));
@@ -233,20 +235,20 @@ fn recent_window_fact_uses_the_latest_published_generation() {
         second,
         snapshot_with_recent_fact(
             WindowId(7),
-            crate::legacy::Rect::new(50.0, 60.0, 70.0, 80.0),
+            slat_platform_api::legacy::Rect::new(50.0, 60.0, 70.0, 80.0),
             false
         )
     ));
     assert_eq!(
         state.recent_window_fact(WindowId(7)),
         Some(RecentWindowFact {
-            frame: Some(crate::legacy::Rect::new(50.0, 60.0, 70.0, 80.0)),
+            frame: Some(slat_platform_api::legacy::Rect::new(50.0, 60.0, 70.0, 80.0)),
             is_full_screen: false,
             snapshot: RecentWindowSnapshot {
                 pid: ProcessId(1),
                 app_name: None,
                 title: None,
-                frame: Some(crate::legacy::Rect::new(50.0, 60.0, 70.0, 80.0)),
+                frame: Some(slat_platform_api::legacy::Rect::new(50.0, 60.0, 70.0, 80.0)),
                 is_on_screen: true,
                 is_minimized: false,
                 is_hidden: false,
@@ -274,7 +276,7 @@ fn focused_fact_refresh_does_not_require_a_full_snapshot_generation() {
             window_id: WindowId(8),
             pid: ProcessId(2),
             facts: crate::accessibility::AXWindowFacts {
-                frame: Some(crate::legacy::Rect::new(10.0, 20.0, 30.0, 40.0)),
+                frame: Some(slat_platform_api::legacy::Rect::new(10.0, 20.0, 30.0, 40.0)),
                 ..Default::default()
             },
         })),
@@ -284,7 +286,7 @@ fn focused_fact_refresh_does_not_require_a_full_snapshot_generation() {
     assert_eq!(focused.window.id, WindowId(8));
     assert_eq!(
         focused.facts.frame,
-        Some(crate::legacy::Rect::new(10.0, 20.0, 30.0, 40.0))
+        Some(slat_platform_api::legacy::Rect::new(10.0, 20.0, 30.0, 40.0))
     );
     assert!(
         state.next_refresh().is_none(),

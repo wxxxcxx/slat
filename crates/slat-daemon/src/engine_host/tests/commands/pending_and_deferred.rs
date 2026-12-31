@@ -1,13 +1,15 @@
 //! Bindings that wait for a target: pending switches and deferred moves.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// A binding for the override slot, standing in for a tap callback press.
-pub(crate) fn switch_binding(target: slat_domain::SpaceTarget) -> slat_domain::KeyBinding {
-    slat_domain::KeyBinding {
-        chord: slat_domain::KeyChord::parse("alt+2").unwrap(),
-        command: slat_domain::HotkeyCommand::SwitchSpace(target),
+pub(crate) fn switch_binding(
+    target: slat_platform_api::legacy::SpaceTarget,
+) -> slat_platform_api::legacy::KeyBinding {
+    slat_platform_api::legacy::KeyBinding {
+        chord: slat_platform_api::legacy::KeyChord::parse("alt+2").unwrap(),
+        command: slat_platform_api::legacy::HotkeyCommand::SwitchSpace(target),
     }
 }
 
@@ -26,17 +28,17 @@ fn same_binding_pressed_twice_posts_no_second_gesture() {
     host.start();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     // The second press arrives while the first is still in flight and parks
     // in the slot; the first switch then completes with its readback confirmed.
     host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
-        switch_binding(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        switch_binding(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
     ))));
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Noop,
         "the repeat press must find the display already at the target"
     );
@@ -111,12 +113,12 @@ fn a_pending_different_target_skips_the_switch_tail() {
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
     host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
-        switch_binding(slat_domain::SpaceTarget::Id(SpaceId(9))),
+        switch_binding(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(9))),
     ))));
     let activated_before_switch = world.borrow().activated.len();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
@@ -168,12 +170,12 @@ fn a_pending_same_target_keeps_the_switch_tail() {
     host.spaces.ensure_space(SpaceId(7));
     host.spaces.switch_space(SpaceId(7));
     host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
-        switch_binding(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        switch_binding(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
     ))));
     let activated_before_switch = world.borrow().activated.len();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
@@ -220,7 +222,7 @@ fn a_superseded_switch_hands_its_target_to_the_next_dispatch() {
     host.start();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Superseded,
         "the interrupted switch reports superseded, not a failure"
     );
@@ -228,7 +230,7 @@ fn a_superseded_switch_hands_its_target_to_the_next_dispatch() {
     world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Switched;
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(9))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(9))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
@@ -240,7 +242,7 @@ fn a_superseded_switch_hands_its_target_to_the_next_dispatch() {
 
     // The redirect confirmed: nothing is in flight any more.
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
@@ -304,7 +306,7 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.rule_ledgers
             .decisions
@@ -328,7 +330,7 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.rule_ledgers

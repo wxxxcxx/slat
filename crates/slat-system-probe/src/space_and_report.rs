@@ -52,7 +52,7 @@ pub(crate) fn space_kind_label(kind: SpaceType) -> &'static str {
 }
 
 pub(crate) fn space_kind_for(
-    displays: &[slat_domain::DisplayInfo],
+    displays: &[slat_platform_api::legacy::DisplayInfo],
     space: SpaceId,
 ) -> Option<SpaceType> {
     displays.iter().find_map(|display| {
@@ -70,7 +70,7 @@ pub(crate) fn optional_json_string(value: Option<&str>) -> String {
 }
 
 pub(crate) fn render_space_state(
-    display_list: &[slat_domain::DisplayInfo],
+    display_list: &[slat_platform_api::legacy::DisplayInfo],
     active_space: Option<SpaceId>,
 ) -> String {
     let displays = display_list
@@ -124,7 +124,7 @@ pub(crate) fn render_space_state(
 
 pub(crate) fn read_space_state(
     desktop: &SystemDesktop,
-) -> Result<(Vec<slat_domain::DisplayInfo>, Option<SpaceId>), String> {
+) -> Result<(Vec<slat_platform_api::legacy::DisplayInfo>, Option<SpaceId>), String> {
     let displays = desktop
         .displays()
         .map_err(|error| format!("display enumeration: {error}"))?;
@@ -181,8 +181,8 @@ pub(crate) fn run_space_request(request: SpaceRequest) -> ! {
             let outcome = desktop.switch_space(
                 space,
                 &display_id,
-                slat_domain::SpaceSwitchAnimation::System,
-                slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+                slat_platform_api::legacy::SpaceSwitchAnimation::System,
+                slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
                 None,
             );
             let (after_displays, after_active, after_error) = match read_space_state(&desktop) {

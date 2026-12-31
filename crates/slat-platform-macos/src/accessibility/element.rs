@@ -1,8 +1,8 @@
 use super::attributes::{boolean_attribute, copy_attribute};
 use super::controls::set_boolean;
-use crate::legacy::{ProcessId, ReadError, Rect};
 use objc2_application_services::{AXIsProcessTrusted, AXUIElement};
 use objc2_core_foundation::{CFArray, CFRetained, CFType};
+use slat_platform_api::legacy::{ProcessId, ReadError, Rect};
 use std::time::Duration;
 
 pub(super) const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;

@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::{
+use slat_platform_api::legacy::{
     CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,
     plan_destroy_space, plan_move_space,
 };
@@ -144,7 +144,7 @@ where
         fields.insert("display".into(), display.id.0.clone());
         fields.insert("outcome".into(), outcome.into());
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             "Space lifecycle command did not complete",
             fields,
             BTreeMap::new(),

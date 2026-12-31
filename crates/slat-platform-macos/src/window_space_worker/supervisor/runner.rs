@@ -2,7 +2,7 @@ use super::io::{
     OUTPUT_CHANNEL_CAPACITY, OutputCollector, READER_FINALIZATION_TIMEOUT, capture_stdout,
     drain_stderr, map_outcome,
 };
-use crate::legacy::WindowSpaceMoveOutcome;
+use slat_platform_api::legacy::WindowSpaceMoveOutcome;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;

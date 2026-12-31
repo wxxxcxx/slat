@@ -11,9 +11,9 @@ use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
     SpaceId, SpaceSwitchOutcome,
 };
-use slat_domain::{LiveWindow, WindowId, WindowLimits};
+use slat_platform_api::legacy::{LiveWindow, WindowId, WindowLimits};
 #[cfg(test)]
-use slat_domain::{SpaceSwitchAnimation, WriteIntent};
+use slat_platform_api::legacy::{SpaceSwitchAnimation, WriteIntent};
 use slat_platform_api::{
     Capabilities, FrameSample, HotkeyBinding, HotkeyConfigureReport, InputEvent,
     MoveWindowsOutcome, Permissions, PlaceRequest, Platform, PlatformError, PlatformWindow,
@@ -379,10 +379,16 @@ where
     ) -> MoveWindowsOutcome {
         let ids: Vec<WindowId> = windows.iter().filter_map(|w| Self::surface(*w)).collect();
         match self.desktop.move_windows_to_space(&ids, space) {
-            slat_domain::WindowSpaceMoveOutcome::Dispatched => MoveWindowsOutcome::Dispatched,
-            slat_domain::WindowSpaceMoveOutcome::Unsupported => MoveWindowsOutcome::Unsupported,
-            slat_domain::WindowSpaceMoveOutcome::Failed => MoveWindowsOutcome::Failed,
-            slat_domain::WindowSpaceMoveOutcome::Indeterminate => MoveWindowsOutcome::Indeterminate,
+            slat_platform_api::legacy::WindowSpaceMoveOutcome::Dispatched => {
+                MoveWindowsOutcome::Dispatched
+            }
+            slat_platform_api::legacy::WindowSpaceMoveOutcome::Unsupported => {
+                MoveWindowsOutcome::Unsupported
+            }
+            slat_platform_api::legacy::WindowSpaceMoveOutcome::Failed => MoveWindowsOutcome::Failed,
+            slat_platform_api::legacy::WindowSpaceMoveOutcome::Indeterminate => {
+                MoveWindowsOutcome::Indeterminate
+            }
         }
     }
 

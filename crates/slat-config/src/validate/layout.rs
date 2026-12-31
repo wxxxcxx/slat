@@ -1,7 +1,7 @@
 use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ConfigValue, ObjectEntry, ValueKind, field_path, index_path};
-use slat_domain::{
+use slat_platform_api::legacy::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding, OffscreenCorner, PresentationColor,
     RATIO_SHARE_MAX, RATIO_SHARE_MIN, SPACE_STRETCH_DURATION_MAX_MS,

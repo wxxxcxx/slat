@@ -3,7 +3,10 @@ use super::*;
 impl WindowReading for TestDesktop {
     /// The injected display refresh rate, read fresh on every call like the
     /// platform adapter's CoreGraphics mode read.
-    fn display_refresh_rate_hz(&self, _display: &slat_domain::DisplayId) -> Option<f64> {
+    fn display_refresh_rate_hz(
+        &self,
+        _display: &slat_platform_api::legacy::DisplayId,
+    ) -> Option<f64> {
         self.0.borrow().display_refresh_rate_hz
     }
 
@@ -40,7 +43,7 @@ impl WindowReading for TestDesktop {
         &self,
         pid: ProcessId,
         window_id: WindowId,
-    ) -> Result<Option<slat_domain::OffSpaceWindowFacts>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::OffSpaceWindowFacts>, ReadError> {
         let mut world = self.0.borrow_mut();
         world.off_space_reads.push(window_id);
         if world.fail_off_space_for.contains(&window_id) {
@@ -56,12 +59,12 @@ impl WindowReading for TestDesktop {
             if facts.min_size.is_none()
                 && let (Some(w), Some(h)) = (limits.min_width, limits.min_height)
             {
-                facts.min_size = Some(slat_domain::Size::new(w, h));
+                facts.min_size = Some(slat_platform_api::legacy::Size::new(w, h));
             }
             if facts.max_size.is_none()
                 && let (Some(w), Some(h)) = (limits.max_width, limits.max_height)
             {
-                facts.max_size = Some(slat_domain::Size::new(w, h));
+                facts.max_size = Some(slat_platform_api::legacy::Size::new(w, h));
             }
         }
         Ok(Some(facts))
@@ -165,7 +168,7 @@ impl WindowReading for TestDesktop {
     fn live_window_read_now(
         &self,
         window_id: WindowId,
-    ) -> Result<Option<slat_domain::LiveWindowRead>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::LiveWindowRead>, ReadError> {
         let mut world = self.0.borrow_mut();
         world.live_read_ids.push(window_id);
         // Deliberately ignores `fail_live_until_snapshot_ensured`: that flag
@@ -198,7 +201,10 @@ impl WindowReading for TestDesktop {
             .get(&window_id)
             .copied()
             .unwrap_or_else(WindowLimits::unconstrained);
-        Ok(Some(slat_domain::LiveWindowRead { live, limits }))
+        Ok(Some(slat_platform_api::legacy::LiveWindowRead {
+            live,
+            limits,
+        }))
     }
 
     fn prepare_window_snapshot(&self) -> bool {
@@ -238,13 +244,13 @@ impl WindowReading for TestDesktop {
     fn control_state(
         &self,
         window_id: WindowId,
-    ) -> Result<Option<slat_domain::WindowControlState>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::WindowControlState>, ReadError> {
         let world = self.0.borrow();
         Ok(world
             .windows
             .iter()
             .find(|live| live.id() == window_id)
-            .map(|live| slat_domain::WindowControlState {
+            .map(|live| slat_platform_api::legacy::WindowControlState {
                 is_minimized: live.is_minimized,
                 is_full_screen: world
                     .control_state_fullscreen
@@ -264,7 +270,7 @@ impl WindowReading for TestDesktop {
             .unwrap_or(WindowLimits::unconstrained()))
     }
 
-    fn window_limits_availability(&self) -> slat_domain::WindowLimitsAvailability {
+    fn window_limits_availability(&self) -> slat_platform_api::legacy::WindowLimitsAvailability {
         self.0.borrow().window_limits_availability
     }
 
@@ -291,7 +297,7 @@ impl WindowReading for TestDesktop {
 
     fn frontmost_application(
         &self,
-    ) -> Result<Option<slat_domain::FrontmostApplication>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::FrontmostApplication>, ReadError> {
         let world = self.0.borrow();
         if world.fail_frontmost_application {
             return Err(ReadError::Unavailable(
@@ -336,17 +342,20 @@ impl WindowReading for TestDesktop {
         Ok(live)
     }
 
-    fn latest_window_fact(&self, window_id: WindowId) -> Option<slat_domain::WindowFact> {
+    fn latest_window_fact(
+        &self,
+        window_id: WindowId,
+    ) -> Option<slat_platform_api::legacy::WindowFact> {
         self.0.borrow().latest_window_facts.get(&window_id).copied()
     }
 
     fn recent_window_snapshot(
         &self,
         window_id: WindowId,
-    ) -> Option<slat_domain::RecentWindowSnapshot> {
+    ) -> Option<slat_platform_api::legacy::RecentWindowSnapshot> {
         let world = self.0.borrow();
         let live = world.windows.iter().find(|live| live.id() == window_id)?;
-        Some(slat_domain::RecentWindowSnapshot {
+        Some(slat_platform_api::legacy::RecentWindowSnapshot {
             pid: live.window.pid,
             app_name: live.window.app_name.clone(),
             title: live.title.clone(),
@@ -356,7 +365,7 @@ impl WindowReading for TestDesktop {
             is_hidden: live.is_hidden,
             // The fake serves one synchronous world, so every fact it answers
             // with is as current as the read that produced it.
-            facts_age: slat_domain::WindowFactAge::Current { generation: 0 },
+            facts_age: slat_platform_api::legacy::WindowFactAge::Current { generation: 0 },
         })
     }
 
@@ -416,7 +425,7 @@ impl SpaceSwitching for TestDesktop {
         &self,
         space: SpaceId,
         display: &DisplayId,
-        mode: slat_domain::SpaceSwitchAnimation,
+        mode: slat_platform_api::legacy::SpaceSwitchAnimation,
         duration_ms: u32,
         origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {

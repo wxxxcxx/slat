@@ -5,7 +5,7 @@ use crate::engine_host::space::bg_worker::{
     BackgroundSpaceWorker, BgHydrateRequest, BgLayoutWriteRequest, BgPlannedWrite, BgSpaceEvent,
     ThreadedBgSpaceWorker,
 };
-use slat_domain::{LogicalWindowId, OffSpaceWindowFacts};
+use slat_platform_api::legacy::{LogicalWindowId, OffSpaceWindowFacts};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 

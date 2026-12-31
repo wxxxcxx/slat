@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn session_window_set_poll_ignores_auxiliary_layers_and_tiny_windows() {
@@ -289,7 +289,7 @@ fn unreadable_visible_window_does_not_prevent_adopting_readable_windows() {
     let managed = host.spaces.managed_window_ids();
     assert!(managed.contains(&LogicalWindowId(2)));
     assert!(diagnostics.0.borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "window fact unreadable"
             && event.fields.get("window") == Some(&"1".into())
     }));
@@ -318,7 +318,7 @@ fn first_window_of_app_is_the_first_window_observed_for_the_pid() {
     first.title = Some("Scripted first".into());
     desktop.state().borrow_mut().windows = vec![first, second];
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         managed_layers(&host, WindowId(3)),
         (false, true),
@@ -442,7 +442,7 @@ fn a_covered_appeared_window_confirmation_reasserts_with_a_park() {
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        !slat_domain::frame_is_visible(world.borrow().frames[&window_id], &[display]),
+        !slat_platform_api::legacy::frame_is_visible(world.borrow().frames[&window_id], &[display]),
         "the confirmation puts the real window back off screen"
     );
 }
@@ -454,7 +454,10 @@ fn an_onscreen_layout_correction_stays_a_place_without_eui_suppression() {
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().unwrap().visible_frame;
     let displaced = Rect::new(30.0, 50.0, 200.0, 150.0);
-    assert!(slat_domain::frame_is_visible(displaced, &[display]));
+    assert!(slat_platform_api::legacy::frame_is_visible(
+        displaced,
+        &[display]
+    ));
     world.borrow_mut().frames.insert(WindowId(1), displaced);
     if let Some(live) = world
         .borrow_mut()

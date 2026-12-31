@@ -1,7 +1,7 @@
 //! Composition-root seam: `crates/slat` assembles the platform implementation
 //! package and injects it here, so the daemon never names macOS types.
 
-use slat_domain::{
+use slat_platform_api::legacy::{
     BackdropPresentationSpec, Capture, DiagnosticsReporting, DisplayAndSpaceReading,
     InteractionPresentationSpec, KeyBinding, PointerEventObserving, PointerReading, PointerWriting,
     SpaceSwitching, StageManagerObserving, StandInControlsPresentationSpec,

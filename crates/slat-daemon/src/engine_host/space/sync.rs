@@ -1,9 +1,10 @@
 use super::*;
+use slat_platform_api::legacy as domain;
 
 /// One visible-Space sync. `visible` is `None` when the Space inventory itself
 /// could not be read.
 struct VisibleSpaceSync {
-    visible: Option<Vec<(slat_domain::SpaceId, DisplayInfo)>>,
+    visible: Option<Vec<(domain::SpaceId, DisplayInfo)>>,
     outcome: ReconcileSyncOutcome,
 }
 
@@ -48,7 +49,7 @@ where
     /// windows, every other reconcile keeps the instant semantics.
     pub(in crate::engine_host) fn sync_windows(
         &mut self,
-        origin: slat_domain::PassOrigin,
+        origin: domain::PassOrigin,
     ) -> ReconcileSyncOutcome {
         let outcome = self.sync_windows_once(origin);
         self.schedule_membership_retry(outcome);
@@ -60,7 +61,7 @@ where
     /// behind when a later attempt succeeds.
     pub(in crate::engine_host) fn sync_windows_once(
         &mut self,
-        origin: slat_domain::PassOrigin,
+        origin: domain::PassOrigin,
     ) -> ReconcileSyncOutcome {
         if !self.facts.effective_tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop()
         {
@@ -79,13 +80,13 @@ where
     }
 
     pub(in crate::engine_host) fn sync_visible_spaces(&mut self, apply_layout: bool) {
-        self.sync_visible_spaces_with_origin(apply_layout, slat_domain::PassOrigin::Background);
+        self.sync_visible_spaces_with_origin(apply_layout, domain::PassOrigin::Background);
     }
 
     pub(in crate::engine_host) fn sync_visible_spaces_with_origin(
         &mut self,
         apply_layout: bool,
-        origin: slat_domain::PassOrigin,
+        origin: domain::PassOrigin,
     ) {
         let outcome = self
             .sync_visible_spaces_with_snapshot_pipeline(apply_layout, origin)
@@ -117,7 +118,7 @@ where
     fn sync_visible_spaces_with_snapshot_pipeline(
         &mut self,
         apply_layout: bool,
-        origin: slat_domain::PassOrigin,
+        origin: domain::PassOrigin,
     ) -> Option<VisibleSpaceSync> {
         if !self.desktop_io_enabled {
             return None;
@@ -141,7 +142,7 @@ where
     fn report_window_limits_availability(&mut self) {
         if self.window_limits_availability_reported
             || self.desktop.window_limits_availability()
-                != slat_domain::WindowLimitsAvailability::WindowServerOnly
+                != domain::WindowLimitsAvailability::WindowServerOnly
         {
             return;
         }
@@ -152,7 +153,7 @@ where
         fields.insert("missing".into(), "accessibility window size limits".into());
         fields.insert("source".into(), "WindowServer window constraints".into());
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            domain::DiagnosticLevel::Notice,
             WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
             fields,
             BTreeMap::new(),
@@ -162,7 +163,7 @@ where
     fn sync_visible_spaces_with_snapshot(
         &mut self,
         apply_layout: bool,
-        origin: slat_domain::PassOrigin,
+        origin: domain::PassOrigin,
     ) -> VisibleSpaceSync {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
@@ -212,7 +213,7 @@ where
         // disjointness checks keep using the full Visible set below.
         let owned_space_ids = visible
             .iter()
-            .filter(|(_, display)| !slat_domain::current_space_is_fullscreen(display))
+            .filter(|(_, display)| !domain::current_space_is_fullscreen(display))
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
         // Every Visible Space is about to be adopted in `BTreeMap` order, which
@@ -306,8 +307,8 @@ where
     /// report, the remembered Space, and the dedicated reader is unchanged.
     fn restore_current_space_after_traversal(
         &mut self,
-        space_at_pass_start: Option<slat_domain::SpaceId>,
-        visible_space_ids: &BTreeSet<slat_domain::SpaceId>,
+        space_at_pass_start: Option<domain::SpaceId>,
+        visible_space_ids: &BTreeSet<domain::SpaceId>,
     ) {
         let displays = self.desktop.displays().ok();
         let active_display_space = displays.as_deref().and_then(|displays| {
@@ -318,7 +319,7 @@ where
                 .and_then(|display| display.current_space)
         });
         let not_fullscreen = |displays: Option<&[DisplayInfo]>, space: SpaceId| {
-            !displays.is_some_and(|displays| slat_domain::space_is_fullscreen(displays, space))
+            !displays.is_some_and(|displays| domain::space_is_fullscreen(displays, space))
         };
         let Some(space) = active_display_space
             .filter(|space| not_fullscreen(displays.as_deref(), *space))
@@ -342,7 +343,7 @@ where
 
     pub(in crate::engine_host) fn visible_spaces(
         &self,
-    ) -> Result<Vec<(slat_domain::SpaceId, DisplayInfo)>, String> {
+    ) -> Result<Vec<(domain::SpaceId, DisplayInfo)>, String> {
         let displays = self.desktop.displays().map_err(|error| error.to_string())?;
         Ok(self.visible_spaces_from(&displays))
     }
@@ -354,13 +355,13 @@ where
     pub(in crate::engine_host) fn visible_spaces_from(
         &self,
         displays: &[DisplayInfo],
-    ) -> Vec<(slat_domain::SpaceId, DisplayInfo)> {
-        let mut by_space: BTreeMap<slat_domain::SpaceId, DisplayInfo> = BTreeMap::new();
+    ) -> Vec<(domain::SpaceId, DisplayInfo)> {
+        let mut by_space: BTreeMap<domain::SpaceId, DisplayInfo> = BTreeMap::new();
         for display in displays {
             let Some(space) = display.current_space else {
                 continue;
             };
-            let owner = slat_domain::owner_display(displays, space)
+            let owner = domain::owner_display(displays, space)
                 .cloned()
                 .unwrap_or_else(|| display.clone());
             by_space.insert(space, owner);
@@ -380,7 +381,7 @@ where
     /// just established instead of adopting against stale facts.
     pub(in crate::engine_host) fn inventory_after_space_activation(
         &self,
-        space: slat_domain::SpaceId,
+        space: domain::SpaceId,
         display: &DisplayInfo,
     ) -> Vec<DisplayInfo> {
         let mut displays = self.desktop.displays().unwrap_or_default();
@@ -407,10 +408,7 @@ where
     /// Whether some display currently shows `space`. `None` means the display
     /// inventory was unreadable (including an inventory where no display
     /// reports a current Space), which must never be treated as hidden.
-    pub(in crate::engine_host) fn space_is_visible(
-        &self,
-        space: slat_domain::SpaceId,
-    ) -> Option<bool> {
+    pub(in crate::engine_host) fn space_is_visible(&self, space: domain::SpaceId) -> Option<bool> {
         let displays = self.desktop.displays().ok()?;
         let visible = displays
             .iter()
@@ -419,7 +417,7 @@ where
         (!visible.is_empty()).then(|| visible.contains(&space))
     }
 
-    pub(in crate::engine_host) fn read_active_space(&self) -> Option<slat_domain::SpaceId> {
+    pub(in crate::engine_host) fn read_active_space(&self) -> Option<domain::SpaceId> {
         match self.desktop.active_space() {
             Ok(Some(space)) => Some(space),
             Ok(None) => {
@@ -441,7 +439,7 @@ where
     /// schedules the retry.
     pub(in crate::engine_host) fn adopt_space_if_needed(
         &mut self,
-        active_space: slat_domain::SpaceId,
+        active_space: domain::SpaceId,
         display: &DisplayInfo,
         inventory: &[DisplayInfo],
     ) -> bool {

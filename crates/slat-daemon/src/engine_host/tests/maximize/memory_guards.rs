@@ -3,7 +3,7 @@
 
 use super::super::*;
 use super::monocle::{animated_monocle_host, press_monocle_on};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 fn event_position(events: &[String], needle: &str) -> usize {
     events
@@ -20,7 +20,7 @@ fn monocle_entry_with_empty_memory_parks_the_visible_target_before_flight() {
     let target = LogicalWindowId(1);
     let live_frame = world.borrow().frames[&WindowId(1)];
     assert!(
-        slat_domain::frame_is_visible(live_frame, &[display]),
+        slat_platform_api::legacy::frame_is_visible(live_frame, &[display]),
         "the fixture target starts on screen: {live_frame:?}"
     );
     host.spaces.clear_all_layout_memory();
@@ -58,7 +58,7 @@ fn monocle_entry_with_empty_memory_parks_the_visible_target_before_flight() {
         "the target lands through Unpark after the flight: {after_settle:?}"
     );
     assert!(
-        slat_domain::maximize_target_rect(
+        slat_platform_api::legacy::maximize_target_rect(
             display,
             host.spaces.config().space_padding,
             host.spaces.config().container_padding,
@@ -74,7 +74,7 @@ fn monocle_entry_parks_a_target_that_memory_believes_is_covered() {
     let display = host.target_display().unwrap().visible_frame;
     let target = LogicalWindowId(1);
     let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let offscreen_rect = slat_domain::calculate_offscreen_rect(
+    let offscreen_rect = slat_platform_api::legacy::calculate_offscreen_rect(
         proxy_rect.size,
         display,
         host.spaces.config().offscreen_corner,
@@ -115,7 +115,10 @@ fn monocle_entry_parks_a_target_that_memory_believes_is_covered() {
         "the visible real target parks before the flight: {before_settle:?}"
     );
     assert!(
-        !slat_domain::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display]),
+        !slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(1)],
+            &[display]
+        ),
         "the real window really leaves the display: {:?}",
         world.borrow().frames[&WindowId(1)]
     );

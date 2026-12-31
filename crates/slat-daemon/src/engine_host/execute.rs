@@ -136,14 +136,14 @@ where
                 }
                 EngineCommand::Insert { .. } | EngineCommand::InsertFocused(_) => {
                     EngineCommandResult::Inserted {
-                        outcome: Err(slat_domain::WindowInsertError::Busy),
+                        outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
                     }
                 }
                 EngineCommand::SetSlotProfileRatio { .. }
                 | EngineCommand::AdjustLayoutRatio(_)
                 | EngineCommand::ResetSlotProfile
                 | EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
-                    outcome: slat_domain::SlotProfileEditOutcome::Busy,
+                    outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
                 },
             };
         }
@@ -243,7 +243,7 @@ where
                         .tiling_window_id()
                         .or_else(|| focus.floating_window_id())
                 });
-                if layer == slat_domain::WindowClass::Tiled
+                if layer == slat_platform_api::legacy::WindowClass::Tiled
                     && self.desktop_io_enabled
                     && let Some(window_id) = toggled
                     && let Some(surface) = self.active_surface(window_id)
@@ -261,7 +261,7 @@ where
                     memory.record_live_frame(window_id, live_frame);
                 }
                 self.apply_reflow_layout();
-                if layer == slat_domain::WindowClass::Floating
+                if layer == slat_platform_api::legacy::WindowClass::Floating
                     && self.desktop_io_enabled
                     && let Some((window_id, proxy_rect, target_rect)) = toggle_floating_restore
                 {
@@ -272,7 +272,7 @@ where
                         Instant::now(),
                     );
                     self.standins.order_in_standin(window_id);
-                } else if layer == slat_domain::WindowClass::Tiled
+                } else if layer == slat_platform_api::legacy::WindowClass::Tiled
                     && let Some(window_id) = toggled
                 {
                     self.standins.order_in_standin(window_id);
@@ -287,7 +287,7 @@ where
                     toggled.and_then(|window_id| self.active_surface(window_id)),
                     owner,
                 );
-                if layer == slat_domain::WindowClass::Floating {
+                if layer == slat_platform_api::legacy::WindowClass::Floating {
                     self.raise_floating_windows();
                 }
                 // The e2e fake desktop reports the window this command just
@@ -313,7 +313,8 @@ where
                 let apply_focus = changed
                     || matches!(
                         command,
-                        slat_domain::FocusCommand::Floating | slat_domain::FocusCommand::Tiling
+                        slat_platform_api::legacy::FocusCommand::Floating
+                            | slat_platform_api::legacy::FocusCommand::Tiling
                     );
                 if apply_focus {
                     let surface_focus = focused_window;
@@ -337,13 +338,13 @@ where
             EngineCommandResult::Inserted { outcome: Ok(_) } => self.apply_current_layout(),
             EngineCommandResult::Inserted { outcome: Err(_) } => {}
             EngineCommandResult::SlotProfileEdited {
-                outcome: slat_domain::SlotProfileEditOutcome::Applied,
+                outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
             } => {
                 self.apply_current_layout();
                 self.persist_slot_profiles();
                 // Only the preset cycle announces its value; grow/shrink and
                 // the profile resets have their own direct consequences.
-                if ratio_shortcut == Some(slat_domain::LayoutRatioAction::Cycle) {
+                if ratio_shortcut == Some(slat_platform_api::legacy::LayoutRatioAction::Cycle) {
                     self.announce_ratio_cycle(focus);
                 }
             }
@@ -379,11 +380,13 @@ where
         // Directional navigation, swap and movement are no-ops while Maximize
         // owns the layout.
         if self.spaces.is_maximizing() {
-            self.announce_toast(&slat_domain::ToastText::swap_disabled_while_maximized());
+            self.announce_toast(
+                &slat_platform_api::legacy::ToastText::swap_disabled_while_maximized(),
+            );
             return DirectionalHotkeyOutcome::NoFocus;
         }
         let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(direction)) else {
-            self.announce_toast(&slat_domain::ToastText::swap_refused(
+            self.announce_toast(&slat_platform_api::legacy::ToastText::swap_refused(
                 ContainerSwapRejection::NoFocusedContainer,
             ));
             return DirectionalHotkeyOutcome::NoFocus;
@@ -417,7 +420,7 @@ where
         let Some(focus_display) = self.focus_display(&displays) else {
             return self.announce_space_switch_outcome(SpaceSwitchCommandOutcome::Failed);
         };
-        let Some(resolved) = slat_domain::resolve_space_target_from(
+        let Some(resolved) = slat_platform_api::legacy::resolve_space_target_from(
             &displays,
             &focus_display.id,
             &target,
@@ -472,7 +475,10 @@ where
             // keeps the tail — the user is staying here.
             return SpaceSwitchCommandOutcome::Switched;
         }
-        self.apply_layout_for(&resolved.display, slat_domain::PassOrigin::Background);
+        self.apply_layout_for(
+            &resolved.display,
+            slat_platform_api::legacy::PassOrigin::Background,
+        );
         self.converge_desired_geometry_at(Instant::now());
         self.refresh_visible_split_handles();
         self.retain_managed_standins();

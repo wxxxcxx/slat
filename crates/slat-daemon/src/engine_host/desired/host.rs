@@ -3,9 +3,9 @@
 
 use crate::engine_host::{EngineDesktop, EngineHost};
 use slat_core::{Rect, WindowId};
-use slat_domain::{DiagnosticsReporting, LogicalWindowId, Window, WindowWriting};
 use slat_engine::{DesiredDiff, LedgerWindowKind, PendingWrite};
 use slat_platform_api::PlatformWindow;
+use slat_platform_api::legacy::{DiagnosticsReporting, LogicalWindowId, Window, WindowWriting};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
@@ -80,11 +80,14 @@ where
     /// into the settlement confirmer.
     pub(in crate::engine_host) fn submit_pass_writes_for_settlement(
         &mut self,
-        report: &slat_domain::LayoutPassReport,
+        report: &slat_platform_api::legacy::LayoutPassReport,
     ) {
         let mut writes = Vec::new();
         for result in &report.window_results {
-            if !matches!(result.status, slat_domain::LayoutWindowStatus::Written(_)) {
+            if !matches!(
+                result.status,
+                slat_platform_api::legacy::LayoutWindowStatus::Written(_)
+            ) {
                 continue;
             }
             let Some(surface) = self.active_surface(result.window_id) else {
@@ -253,7 +256,7 @@ where
             if entry.suspended_unstable.is_some() {
                 return false;
             }
-            if !slat_domain::rectangles_within_tolerance(entry.frame, observed) {
+            if !slat_platform_api::legacy::rectangles_within_tolerance(entry.frame, observed) {
                 return false;
             }
         }

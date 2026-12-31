@@ -1,6 +1,6 @@
 use super::super::{InvalidationScope, SnapshotCacheState};
 use super::support::{publish_generation, snapshot, two_window_generation};
-use crate::legacy::{ProcessId, ReadError, WindowId};
+use slat_platform_api::legacy::{ProcessId, ReadError, WindowId};
 
 #[test]
 fn invalidation_rejects_the_published_snapshot_until_refresh() {

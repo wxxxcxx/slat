@@ -1,8 +1,9 @@
 //! Entering Maximize: hotkey, press routing, target kinds and tween exemptions.
+use slat_platform_api::legacy as domain;
 
 use super::super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use domain::LogicalWindowId;
 
 use super::{border_rect, maximize_rect};
 
@@ -12,13 +13,13 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
-    assert!(host.hotkey_should_consume(slat_domain::HotkeyAction::Maximize));
+    assert!(host.hotkey_should_consume(domain::HotkeyAction::Maximize));
     assert!(host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(99));
 
     host.note_focus_event(Some(WindowId(99)));
-    assert!(!host.hotkey_should_consume(slat_domain::HotkeyAction::Maximize));
+    assert!(!host.hotkey_should_consume(domain::HotkeyAction::Maximize));
     assert!(!host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -29,7 +30,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     // Monocle is on now: the chord stays consumed even when the front
@@ -39,8 +40,8 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     assert!(host.spaces.is_maximizing());
     world.borrow_mut().focused_window = Some(WindowId(99));
     world.borrow_mut().focused_now = Some(WindowId(99));
-    host.on_system_event(slat_domain::SystemEvent::FocusChanged(Some(WindowId(99))));
-    assert!(host.hotkey_should_consume(slat_domain::HotkeyAction::Maximize));
+    host.on_system_event(domain::SystemEvent::FocusChanged(Some(WindowId(99))));
+    assert!(host.hotkey_should_consume(domain::HotkeyAction::Maximize));
     assert_eq!(
         host.spaces
             .maximize_for_space(space)
@@ -52,13 +53,13 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: domain::MaximizeOutcome::Exited,
         },
         "the press that keeps the chord is the toggle-off"
     );
     assert!(!host.spaces.is_maximizing());
     assert!(
-        host.hotkey_should_consume(slat_domain::HotkeyAction::Reconcile),
+        host.hotkey_should_consume(domain::HotkeyAction::Reconcile),
         "only Maximize has a conditional consumption contract"
     );
 }
@@ -78,7 +79,7 @@ fn maximize_focus_on_another_window_exits_and_restores_the_layout() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(1)));
@@ -88,7 +89,7 @@ fn maximize_focus_on_another_window_exits_and_restores_the_layout() {
     // restores the ordinary layout instead of handing the frame over.
     world.borrow_mut().focused_window = Some(WindowId(2));
     world.borrow_mut().focused_now = Some(WindowId(2));
-    host.on_system_event(slat_domain::SystemEvent::FocusChanged(Some(WindowId(2))));
+    host.on_system_event(domain::SystemEvent::FocusChanged(Some(WindowId(2))));
 
     assert_eq!(host.spaces.maximize_target(), None);
     let tree = current_view(&host.spaces).spine_tree();
@@ -109,7 +110,7 @@ fn maximize_focus_on_another_window_exits_and_restores_the_layout() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(host.spaces.maximize_target(), Some(LogicalWindowId(2)));
@@ -126,7 +127,7 @@ fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
 
@@ -145,7 +146,7 @@ fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: domain::MaximizeOutcome::Exited,
         },
         "an auxiliary sheet that briefly owns focus must not replace the Maximize target"
     );
@@ -174,7 +175,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     let interactive_before = world.borrow().interactive_writes;
     world.borrow_mut().latest_window_facts.insert(
         WindowId(1),
-        slat_domain::WindowFact {
+        domain::WindowFact {
             frame: Some(display),
             is_full_screen: true,
         },
@@ -183,7 +184,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(
@@ -221,7 +222,7 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: domain::MaximizeOutcome::Exited,
         }
     );
     assert_eq!(host.spaces.maximize_target(), None);
@@ -268,7 +269,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let config = slat_domain::LayoutConfig::default();
+    let config = domain::LayoutConfig::default();
     let target = maximize_rect(&config, display);
     let border_rect = border_rect(&config, display);
     let return_frame = world
@@ -281,7 +282,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
 
@@ -318,7 +319,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: domain::MaximizeOutcome::Exited,
         }
     );
     settle_frame_animations(&mut host);
@@ -368,7 +369,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
     let display = host.target_display().unwrap().visible_frame;
     world.borrow_mut().latest_window_facts.insert(
         WindowId(1),
-        slat_domain::WindowFact {
+        domain::WindowFact {
             frame: Some(display),
             is_full_screen: true,
         },
@@ -376,7 +377,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
 
@@ -440,7 +441,7 @@ fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: domain::MaximizeOutcome::Exited,
         }
     );
     assert!(
@@ -502,7 +503,7 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.is_maximizing());
@@ -515,12 +516,12 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
         host.spaces
             .maximize_for_space(space)
             .map(|state| state.layer),
-        Some(slat_domain::MaximizeLayer::Floating)
+        Some(domain::MaximizeLayer::Floating)
     );
     assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&target));
     assert!(
-        !slat_domain::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display])
-            && !slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        !domain::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display])
+            && !domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the tiled neighbours park behind the maximized floating target"
     );
 
@@ -528,7 +529,7 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
     // the floating frame and the tiled chain layout.
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
-    host.on_system_event(slat_domain::SystemEvent::FocusChanged(Some(WindowId(1))));
+    host.on_system_event(domain::SystemEvent::FocusChanged(Some(WindowId(1))));
     assert_eq!(host.spaces.maximize_target(), None);
     assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&float_frame));
     assert_eq!(current_view(&host.spaces).floating_layer(), &layer_before);
@@ -549,7 +550,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let (mut host, world, events) = {
         let world = TestWorld {
             windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
-            window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+            window_limits_availability: domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 WindowId(1),
                 WindowLimits {
@@ -644,7 +645,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
         let events = standins.events.clone();
         let host = EngineHost::new(
             LayoutConfig {
-                space_padding: slat_domain::LayoutPadding {
+                space_padding: domain::LayoutPadding {
                     top: 0.0,
                     bottom: 0.0,
                     left: 0.0,
@@ -690,7 +691,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     let frame_events = events.borrow()[baseline..].to_vec();
@@ -735,7 +736,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: domain::MaximizeOutcome::Exited,
         }
     );
     let exit_events = events.borrow()[exit_baseline..].to_vec();
@@ -790,7 +791,7 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     // A target its own limits cannot fit stays instant (ADR-0044 §5), so the
@@ -832,7 +833,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     let (mut host, world, events) = {
         let world = TestWorld {
             windows: vec![live_window(WindowId(1))],
-            window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+            window_limits_availability: domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 WindowId(1),
                 WindowLimits {
@@ -921,7 +922,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
         let events = standins.events.clone();
         let host = EngineHost::new(
             LayoutConfig {
-                space_padding: slat_domain::LayoutPadding {
+                space_padding: domain::LayoutPadding {
                     top: 0.0,
                     bottom: 0.0,
                     left: 0.0,
@@ -966,7 +967,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: domain::MaximizeOutcome::Entered,
         }
     );
     let frame_events = events.borrow()[baseline..].to_vec();

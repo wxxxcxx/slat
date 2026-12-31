@@ -11,17 +11,20 @@ pub(super) struct DaemonWindowSnapshot {
 
 pub(super) struct FloatingRejectionState {
     frame: Rect,
-    membership: Vec<slat_domain::SpaceId>,
+    membership: Vec<slat_platform_api::legacy::SpaceId>,
     ax_focus: WindowId,
     daemon_windows: DaemonWindowSnapshot,
     tree: serde_json::Value,
-    display_spaces: Vec<(slat_domain::DisplayId, Option<slat_domain::SpaceId>)>,
+    display_spaces: Vec<(
+        slat_platform_api::legacy::DisplayId,
+        Option<slat_platform_api::legacy::SpaceId>,
+    )>,
 }
 
 pub(super) fn capture_floating_rejection_state(
     desktop: &SystemDesktop,
     socket: &Path,
-    source_space: slat_domain::SpaceId,
+    source_space: slat_platform_api::legacy::SpaceId,
     window_id: WindowId,
 ) -> Result<FloatingRejectionState, ProbeFailure> {
     let tree = call_probe_rpc(socket, "display-move-floating-baseline-tree", "tree", None)?;
@@ -125,7 +128,7 @@ fn daemon_window_snapshot(
 pub(super) fn verify_floating_rejection_unchanged(
     desktop: &SystemDesktop,
     socket: &Path,
-    source_space: slat_domain::SpaceId,
+    source_space: slat_platform_api::legacy::SpaceId,
     window_id: WindowId,
     label: &str,
     baseline: &FloatingRejectionState,
@@ -192,7 +195,7 @@ pub(super) fn verify_floating_rejection_unchanged(
 
 pub(super) fn verify_floating_container(
     tree: &serde_json::Value,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     window_id: WindowId,
     label: &str,
 ) -> Result<(), ProbeFailure> {
@@ -218,7 +221,7 @@ pub(super) fn verify_floating_container(
 
 pub(super) fn require_window_absent_from_space(
     tree: &serde_json::Value,
-    space: slat_domain::SpaceId,
+    space: slat_platform_api::legacy::SpaceId,
     window_id: WindowId,
     label: &str,
 ) -> Result<(), ProbeFailure> {
@@ -237,7 +240,7 @@ pub(super) fn require_window_absent_from_space(
 
 pub(super) fn space_entry<'a>(
     tree: &'a serde_json::Value,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     label: &str,
 ) -> Result<&'a serde_json::Value, ProbeFailure> {
     let space_id = expected_space.0.to_string();

@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Item #131 Fix C's chain-membership scope: a window that was never a
 /// tiling member (unknown to the chain, e.g. adopted-and-demoted) leaves no
@@ -119,13 +119,17 @@ fn a_permanently_clamped_window_stops_being_rewritten_and_reports_once() {
     // Each iteration feeds a fresh `Moved` fact through the external-fact seam
     // so the engine keeps reconciling against the clamped frame.
     for _ in 0..12 {
-        host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_window_fact(slat_platform_api::legacy::WindowFactChange::Moved(
+            WindowId(1),
+        ));
         host.on_tick();
     }
     let writes_at_rest = world.borrow().writes;
 
     for _ in 0..5 {
-        host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_window_fact(slat_platform_api::legacy::WindowFactChange::Moved(
+            WindowId(1),
+        ));
         host.on_tick();
     }
 
@@ -192,7 +196,7 @@ fn a_permanently_clamped_window_stops_being_rewritten_and_reports_once() {
 fn a_missing_accessibility_size_limit_source_is_diagnosed_once() {
     let (mut host, world, diagnostics) = host_with_ax_focus_in_a_hidden_space();
     world.borrow_mut().window_limits_availability =
-        slat_domain::WindowLimitsAvailability::WindowServerOnly;
+        slat_platform_api::legacy::WindowLimitsAvailability::WindowServerOnly;
     let count = |diagnostics: &TestDiagnostics| {
         diagnostics
             .0
@@ -202,10 +206,10 @@ fn a_missing_accessibility_size_limit_source_is_diagnosed_once() {
             .count()
     };
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(count(&diagnostics), 1, "the missing AX source is diagnosed");
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         1,
@@ -227,8 +231,9 @@ fn an_unprobed_or_answering_accessibility_source_is_not_diagnosed() {
             .count()
     };
 
-    world.borrow_mut().window_limits_availability = slat_domain::WindowLimitsAvailability::Unknown;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    world.borrow_mut().window_limits_availability =
+        slat_platform_api::legacy::WindowLimitsAvailability::Unknown;
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         0,
@@ -236,8 +241,8 @@ fn an_unprobed_or_answering_accessibility_source_is_not_diagnosed() {
     );
 
     world.borrow_mut().window_limits_availability =
-        slat_domain::WindowLimitsAvailability::Accessibility;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+        slat_platform_api::legacy::WindowLimitsAvailability::Accessibility;
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         0,

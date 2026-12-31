@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::engine_host::reconcile::LIVENESS_POLL_INTERVAL;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Everything below runs on the `TestDesktop` world unless it needs the
 /// scripted writer's per-window records. Turning the batch read on is what
@@ -204,7 +204,7 @@ fn the_survivors_refill_through_a_window_gone_pass() {
         .expect("the deferred pass requeued its mark");
     assert_eq!(
         mark.pass_origin(),
-        slat_domain::PassOrigin::WindowGone,
+        slat_platform_api::legacy::PassOrigin::WindowGone,
         "the eviction's mark animates the survivors: {:?}",
         mark.reasons().collect::<Vec<_>>()
     );
@@ -318,14 +318,14 @@ fn the_eviction_clears_the_dead_windows_stand_in() {
     host.standins.present(
         LogicalWindowId(1),
         Rect::new(0.0, 0.0, 100.0, 100.0),
-        slat_domain::StandInContent::Snapshot(None),
+        slat_platform_api::legacy::StandInContent::Snapshot(None),
     );
     assert!(
         standins.presented_windows().contains(&LogicalWindowId(1)),
         "the fixture presents a cover for the dead window"
     );
     // The dead window is still in flight on a stand-in frame animation.
-    host.presentation = Box::new(slat_domain::NativeAnim::default());
+    host.presentation = Box::new(slat_platform_api::legacy::NativeAnim::default());
     host.start_stand_in_frame_animation(
         LogicalWindowId(1),
         Rect::new(0.0, 0.0, 100.0, 100.0),
@@ -376,7 +376,9 @@ fn vanished_fact_evicts_fading_window_even_while_cg_reports_on_screen() {
 
     // Window 1 stays present and on-screen in the fake desktop (fading out),
     // while Accessibility already delivered `AXUIElementDestroyed`.
-    host.on_window_fact(slat_domain::WindowFactChange::Vanished(WindowId(1)));
+    host.on_window_fact(slat_platform_api::legacy::WindowFactChange::Vanished(
+        WindowId(1),
+    ));
     host.on_tick();
 
     assert!(
@@ -403,7 +405,7 @@ fn unpaired_space_surface_left_marks_window_vanished_after_pairing_window() {
     world.borrow_mut().snapshot_pending = true;
     let space = host.spaces.current_space().expect("current space");
 
-    host.on_system_event(slat_domain::SystemEvent::SpaceSurfaceLeft {
+    host.on_system_event(slat_platform_api::legacy::SystemEvent::SpaceSurfaceLeft {
         space,
         surface: WindowId(1),
     });

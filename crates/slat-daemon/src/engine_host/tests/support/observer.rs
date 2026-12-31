@@ -40,5 +40,5 @@ impl WindowObserving for TestObserver {
 #[derive(Clone)]
 pub(crate) struct TestDiagnostics(
     pub(crate) Rc<RefCell<Vec<DiagnosticEvent>>>,
-    pub(crate) slat_domain::DiagnosticCategory,
+    pub(crate) slat_platform_api::legacy::DiagnosticCategory,
 );

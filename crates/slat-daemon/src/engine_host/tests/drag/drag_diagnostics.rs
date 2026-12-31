@@ -1,7 +1,7 @@
 //! Drag producer counts, overdue presses, the debug gate and the grip states.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn the_e2e_debug_gate_rides_the_producer_counts() {
@@ -168,7 +168,7 @@ fn slot_drag_gate_still_commits_one_interactive_layout_through_producer_counts()
     let interactive_before = world.borrow().interactive_writes;
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -238,7 +238,7 @@ fn an_unreadable_hit_test_inventory_clears_the_difference_and_diagnoses_once() {
 /// release, and rest after the pointer leaves and the exit delay elapses.
 pub(crate) mod slot_drag_grip_states {
     use super::super::super::*;
-    use slat_domain::{SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY};
+    use slat_platform_api::legacy::{SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY};
 
     pub(crate) fn revealed_sequence(interaction: &RecordingInteraction) -> Vec<bool> {
         interaction
@@ -297,7 +297,7 @@ pub(crate) mod slot_drag_grip_states {
         // placement at all — neither revealed nor at rest.
         interaction.slot_placements.borrow_mut().clear();
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_domain::KeyModifiers::empty(),
+            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point,
         });

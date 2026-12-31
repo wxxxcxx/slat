@@ -53,7 +53,7 @@ pub(super) fn probe_focus_display(
     ]
     .into_iter()
     .find(|direction| {
-        slat_domain::adjacent_display(&displays, &source.id, *direction)
+        slat_platform_api::legacy::adjacent_display(&displays, &source.id, *direction)
             .is_some_and(|display| display.id == target.id)
     })
     .ok_or_else(|| {
@@ -173,7 +173,7 @@ pub(super) fn probe_focus_display(
 fn send_focus_display_rpc(
     socket: &Path,
     id: &str,
-    display_id: &slat_domain::DisplayId,
+    display_id: &slat_platform_api::legacy::DisplayId,
 ) -> Result<String, ProbeFailure> {
     send_probe_rpc(
         socket,
@@ -220,7 +220,7 @@ fn require_outcome(
 
 fn wait_for_focused_window_in_space(
     desktop: &SystemDesktop,
-    expected_space: slat_domain::SpaceId,
+    expected_space: slat_platform_api::legacy::SpaceId,
     label: &str,
 ) -> Result<WindowId, ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -275,7 +275,7 @@ fn wait_for_engine_focus(
 fn wait_for_window_space(
     desktop: &SystemDesktop,
     window_id: WindowId,
-    expected: slat_domain::SpaceId,
+    expected: slat_platform_api::legacy::SpaceId,
 ) -> Result<(), ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -296,14 +296,14 @@ fn wait_for_window_space(
     }
 }
 
-fn ordinary_space_count(display: &slat_domain::DisplayInfo) -> usize {
+fn ordinary_space_count(display: &slat_platform_api::legacy::DisplayInfo) -> usize {
     display
         .spaces
         .as_ref()
         .map(|spaces| {
             spaces
                 .iter()
-                .filter(|space| space.kind == slat_domain::SpaceType::UserDesktop)
+                .filter(|space| space.kind == slat_platform_api::legacy::SpaceType::UserDesktop)
                 .count()
         })
         .unwrap_or_default()

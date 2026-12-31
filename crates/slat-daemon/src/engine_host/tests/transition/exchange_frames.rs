@@ -3,7 +3,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 const TICK: Duration = Duration::from_millis(10);
 const MAX_TICKS: usize = 40;

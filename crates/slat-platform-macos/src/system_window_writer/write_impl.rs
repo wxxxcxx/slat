@@ -1,7 +1,7 @@
 //! `WindowWriting` implementation for the Accessibility window writer.
 
 use super::*;
-use crate::legacy::{
+use slat_platform_api::legacy::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, SpaceId, WindowWriting,
 };
 

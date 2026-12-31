@@ -1,7 +1,7 @@
-use slat_domain::{
+use slat_ipc::EngineLoopStatus;
+use slat_platform_api::legacy::{
     DisplayInfo, LiveWindow, PermissionStatus, ReadError, SpaceId, WindowId, WindowLimits,
 };
-use slat_ipc::EngineLoopStatus;
 
 #[derive(Debug, Clone)]
 pub(crate) struct LocalStatus {
@@ -22,7 +22,7 @@ pub(crate) struct StatusWindow {
     pub id: WindowId,
     pub app_name: Option<String>,
     #[allow(dead_code)]
-    pub layer: slat_domain::WindowLayer,
+    pub layer: slat_platform_api::legacy::WindowLayer,
     pub live: Result<Option<LiveWindow>, ReadError>,
     pub limits: Result<WindowLimits, ReadError>,
 }

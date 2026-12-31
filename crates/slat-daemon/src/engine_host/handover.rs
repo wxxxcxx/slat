@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::identity::SpaceHandover;
-use slat_domain::DiagnosticLevel;
+use slat_platform_api::legacy::DiagnosticLevel;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where

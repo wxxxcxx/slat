@@ -641,7 +641,6 @@ dependencies = [
  "serde_json",
  "slat-cli",
  "slat-daemon",
- "slat-domain",
  "slat-ipc",
  "slat-platform-api",
  "slat-platform-macos",
@@ -654,8 +653,8 @@ dependencies = [
  "clap",
  "serde_json",
  "slat-config",
- "slat-domain",
  "slat-ipc",
+ "slat-platform-api",
  "slat-platform-macos",
 ]
 
@@ -664,7 +663,7 @@ name = "slat-config"
 version = "0.3.0"
 dependencies = [
  "saphyr-parser",
- "slat-domain",
+ "slat-platform-api",
  "toml_edit",
 ]
 
@@ -682,22 +681,11 @@ dependencies = [
  "serde_json",
  "slat-config",
  "slat-core",
- "slat-domain",
  "slat-engine",
  "slat-ipc",
  "slat-platform-api",
  "slat-platform-macos",
  "slat-testkit",
-]
-
-[[package]]
-name = "slat-domain"
-version = "0.3.0"
-dependencies = [
- "slat-core",
- "slat-engine",
- "slat-platform-api",
- "slat-platform-macos",
 ]
 
 [[package]]
@@ -762,7 +750,7 @@ dependencies = [
  "objc2-foundation",
  "serde",
  "serde_json",
- "slat-domain",
+ "slat-platform-api",
  "slat-platform-macos",
 ]
 

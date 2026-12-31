@@ -6,8 +6,10 @@ use super::space::{
     MAX_REBUILD_FAILURES, MAX_REBUILDS_PER_RECONCILE, MAX_TRANSIENT_SPACE_READ_FAILURES,
     PendingRebuild, SpaceReconcileOutcome, StandInMismatch, StandInSpaceRelocation,
 };
-use crate::legacy::{DiagnosticEvent, DiagnosticLevel, StandInContent, StandInPresenter};
 use slat_core::{LogicalWindowId, Rect, SpaceId, WindowId};
+use slat_platform_api::legacy::{
+    DiagnosticEvent, DiagnosticLevel, StandInContent, StandInPresenter,
+};
 use slat_platform_api::{SnapshotTarget, StandInSpaceFacts};
 use std::collections::{BTreeMap, BTreeSet};
 

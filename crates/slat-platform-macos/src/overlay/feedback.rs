@@ -1,7 +1,7 @@
-use crate::legacy::SlotDragHandlePresentationSpec;
 use crate::slot_grip;
 use objc2::rc::Retained;
 use objc2_quartz_core::CALayer;
+use slat_platform_api::legacy::SlotDragHandlePresentationSpec;
 use std::cell::{Cell, RefCell};
 
 ///

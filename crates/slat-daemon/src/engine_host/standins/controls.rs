@@ -5,7 +5,7 @@
 //! confirmation chain (ticket 07a2b2 finishes that cleanup).
 
 use super::control_grace::ControlGrace;
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayId, LogicalWindowId, SpaceId, WindowId, WindowWriteError, WindowWriting, WriteIntent,
     WriteKind,
 };
@@ -78,7 +78,10 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
         self.inner.terminate_application(pid)
     }
 
-    fn create_space_on_display(&self, display_id: &DisplayId) -> slat_domain::CreateSpaceOutcome {
+    fn create_space_on_display(
+        &self,
+        display_id: &DisplayId,
+    ) -> slat_platform_api::legacy::CreateSpaceOutcome {
         self.inner.create_space_on_display(display_id)
     }
 
@@ -87,7 +90,7 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
         display_id: &DisplayId,
         space_id: SpaceId,
         space_index: usize,
-    ) -> slat_domain::DestroySpaceOutcome {
+    ) -> slat_platform_api::legacy::DestroySpaceOutcome {
         self.inner
             .destroy_space_on_display(display_id, space_id, space_index)
     }
@@ -97,7 +100,7 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
         display_id: &DisplayId,
         space_id: SpaceId,
         target_index: usize,
-    ) -> slat_domain::MoveSpaceOutcome {
+    ) -> slat_platform_api::legacy::MoveSpaceOutcome {
         self.inner
             .move_space_on_display(display_id, space_id, target_index)
     }
@@ -106,7 +109,7 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<W> {
 mod tests {
     use super::super::control_grace::{ControlGrace, PendingControlAction};
     use super::ControlGraceWriter;
-    use slat_domain::{
+    use slat_platform_api::legacy::{
         LogicalWindowId, Rect, StandInControlAction, WindowId, WindowWriteError, WindowWriting,
         WriteAxes, WriteIntent, WriteKind,
     };
@@ -163,7 +166,7 @@ mod tests {
         let place = |clamping| WriteIntent {
             frame,
             kind: WriteKind::Place {
-                reach: slat_domain::Reach::Visible,
+                reach: slat_platform_api::legacy::Reach::Visible,
                 clamping,
                 pid: None,
                 interactive: false,
@@ -173,7 +176,7 @@ mod tests {
         let place_animated = WriteIntent {
             frame,
             kind: WriteKind::Place {
-                reach: slat_domain::Reach::Visible,
+                reach: slat_platform_api::legacy::Reach::Visible,
                 clamping: false,
                 pid: None,
                 interactive: false,

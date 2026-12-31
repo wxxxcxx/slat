@@ -1,9 +1,5 @@
 //! Explicit translation from engine presentation values to AppKit objects.
 
-use crate::legacy::{
-    BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
-    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
-};
 use objc2_app_kit::{
     NSColor, NSFloatingWindowLevel, NSNormalWindowLevel, NSStatusWindowLevel,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
@@ -11,6 +7,10 @@ use objc2_app_kit::{
 };
 use slat_core::WindowId;
 use slat_platform_api::PlatformWindow;
+use slat_platform_api::legacy::{
+    BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
+    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
+};
 
 pub(crate) const fn material(value: PresentationMaterial) -> NSVisualEffectMaterial {
     match value {
@@ -113,7 +113,7 @@ impl StandInProxyCarrier {
         Self { host }
     }
 
-    fn logical(window: PlatformWindow) -> Option<crate::legacy::LogicalWindowId> {
+    fn logical(window: PlatformWindow) -> Option<slat_platform_api::legacy::LogicalWindowId> {
         u32::try_from(window.raw())
             .ok()
             .map(WindowId)

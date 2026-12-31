@@ -1,10 +1,10 @@
 use crate::assembly::MainDispatch;
 use crate::debug_seam::system_probe_engine_loop_stall;
-use slat_domain::{
-    KeyBinding, PointerEvent, StageManagerObservation, SystemEvent, WindowFactChange,
-};
 use slat_engine::{TickInputs, next_loop_deadline, next_tick_deadline};
 use slat_ipc::{EngineLoopStatus, RPCRequest, RPCResponse};
+use slat_platform_api::legacy::{
+    KeyBinding, PointerEvent, StageManagerObservation, SystemEvent, WindowFactChange,
+};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -338,7 +338,9 @@ mod tests {
         EngineLoopMetrics, LoopDemand, MainThreadInput, coalesce_pointer_motion,
         dispatch_loop_batch, loop_interval, next_loop_deadline,
     };
-    use slat_domain::{Point, PointerEvent, PointerOrigin, WindowFactChange, WindowId};
+    use slat_platform_api::legacy::{
+        Point, PointerEvent, PointerOrigin, WindowFactChange, WindowId,
+    };
 
     fn engine_loop_status() -> slat_ipc::EngineLoopStatus {
         slat_ipc::EngineLoopStatus {

@@ -1,7 +1,7 @@
 use super::real_daemon::probe_real_daemon_interactions;
 use crate::focus_floating_probes::live_frame;
 use crate::*;
-use slat_domain::WindowId;
+use slat_platform_api::legacy::WindowId;
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -20,7 +20,7 @@ pub(crate) fn probe_mouse_monitors(
     desktop: &SystemDesktop,
     marker: MainThreadMarker,
     helper_window: WindowId,
-    helper_pid: slat_domain::ProcessId,
+    helper_pid: slat_platform_api::legacy::ProcessId,
     events: &Arc<Mutex<Vec<PointerEvent>>>,
 ) -> Result<(), ProbeFailure> {
     // The WindowServer bounds answer without waiting for the shared AX
@@ -70,7 +70,7 @@ pub(crate) fn probe_mouse_monitors(
             _ => None,
         })
         .ok_or_else(|| ProbeFailure::Failed("global mouse down event was not captured".into()))?;
-    if global_down != slat_domain::KeyModifiers::OPTION {
+    if global_down != slat_platform_api::legacy::KeyModifiers::OPTION {
         return Err(ProbeFailure::Failed(format!(
             "global mouse down lost event-time modifiers: {global_down}"
         )));

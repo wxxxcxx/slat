@@ -14,7 +14,7 @@ pub(in crate::engine_host) use super::bg_async::{
 pub(in crate::engine_host) use super::bg_pipeline::BgDiscoveryItem;
 use super::bg_pipeline::EnqueueOutcome;
 use super::*;
-use slat_domain::{OffSpaceWindowFacts, SpaceType};
+use slat_platform_api::legacy::{OffSpaceWindowFacts, SpaceType};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -112,7 +112,7 @@ where
                         fields.insert("window".into(), window.id.0.to_string());
                         fields.insert("space".into(), space.0.to_string());
                         self.desktop_diagnostics.report(DiagnosticEvent::new(
-                            slat_domain::DiagnosticLevel::Notice,
+                            slat_platform_api::legacy::DiagnosticLevel::Notice,
                             "background Space discovery queue full",
                             fields,
                             BTreeMap::new(),
@@ -128,7 +128,7 @@ where
     /// (global membership reconcile moved or forgot them).
     pub(in crate::engine_host) fn mark_displaced_background_spaces(
         &mut self,
-        windows: &[slat_domain::LogicalWindowId],
+        windows: &[slat_platform_api::legacy::LogicalWindowId],
         keep: SpaceId,
         displays: &[DisplayInfo],
     ) {

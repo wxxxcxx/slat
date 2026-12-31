@@ -84,7 +84,7 @@ where
                 self.split_handle_drag.is_active().to_string(),
             );
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "probe pointer event",
                 fields,
                 std::collections::BTreeMap::new(),

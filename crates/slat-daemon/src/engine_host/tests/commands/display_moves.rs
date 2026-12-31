@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 pub(crate) fn assert_tiled_window_on_display(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -46,10 +46,10 @@ fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() 
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             true,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(8), &right);
     assert_eq!(
@@ -62,25 +62,28 @@ fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() 
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Left),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Left),
             true,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(7), &left);
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Id(right.clone()),
+            slat_platform_api::legacy::DisplayTarget::Id(right.clone()),
             true,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(8), &right);
 
     assert_eq!(
-        host.move_focused_container_to_display(slat_domain::DisplayTarget::Id(left.clone()), true,),
-        slat_domain::ContainerMoveOutcome::Moved
+        host.move_focused_container_to_display(
+            slat_platform_api::legacy::DisplayTarget::Id(left.clone()),
+            true,
+        ),
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(7), &left);
     assert_eq!(
@@ -131,10 +134,10 @@ fn a_display_move_lands_in_the_target_display_current_space_not_a_slot_or_id_off
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             false,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_eq!(
         host.spaces.window_space(LogicalWindowId(1)),
@@ -178,10 +181,10 @@ fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame()
     let writes_before = world.borrow().writes;
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             true,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
 
     // Three windows in the target Space mean the pass writes every one of
@@ -252,10 +255,10 @@ fn a_display_move_appends_when_the_target_space_owns_no_focus_event() {
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             false,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_eq!(
         host.spaces
@@ -303,10 +306,10 @@ fn a_display_move_appends_to_the_target_chain_tail_when_it_has_no_focus() {
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             false,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_eq!(
         host.spaces
@@ -344,10 +347,10 @@ fn an_unconfirmed_display_move_reports_failed_and_does_not_commit_the_engine() {
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             true,
         ),
-        slat_domain::ContainerMoveOutcome::Failed
+        slat_platform_api::legacy::ContainerMoveOutcome::Failed
     );
     assert_eq!(
         host.spaces
@@ -396,10 +399,10 @@ fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
 
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             true,
         ),
-        slat_domain::ContainerMoveOutcome::MovedFollowFailed
+        slat_platform_api::legacy::ContainerMoveOutcome::MovedFollowFailed
     );
 
     // The window stays where the platform and engine committed it: the target
@@ -466,7 +469,7 @@ fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().current_space,
         SpaceId(1),
@@ -478,7 +481,7 @@ fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(desktop.state().borrow().current_space, SpaceId(2));
     assert_eq!(host.spaces.current_space(), Some(SpaceId(2)));

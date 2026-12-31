@@ -6,7 +6,7 @@
 //! shape contract itself (`OverlayWindow::install_input_shape`); these functions
 //! only answer what the daemon judges reachable.
 
-use slat_domain::{Point, ProcessId, Rect, Window, WindowLayer};
+use slat_platform_api::legacy::{Point, ProcessId, Rect, Window, WindowLayer};
 
 /// Whether `point` lies in the reveal region `slot_rect ∪ visible_rects`.
 ///

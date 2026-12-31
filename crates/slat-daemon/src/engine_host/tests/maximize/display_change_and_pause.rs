@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
@@ -16,7 +16,7 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -47,7 +47,10 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     );
     for window in [WindowId(1), WindowId(2)] {
         assert!(
-            slat_domain::frame_is_visible(world.borrow().frames[&window], &[changed.visible_frame]),
+            slat_platform_api::legacy::frame_is_visible(
+                world.borrow().frames[&window],
+                &[changed.visible_frame]
+            ),
             "{window:?} is laid out inside the new visible frame: {:?}",
             world.borrow().frames[&window]
         );
@@ -66,7 +69,7 @@ fn display_change_ends_maximize_in_every_space_not_only_the_current_one() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -97,7 +100,10 @@ fn display_change_ends_maximize_in_every_space_not_only_the_current_one() {
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "Space 7's parked neighbour is restored onto the new visible area: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -123,7 +129,7 @@ fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -155,7 +161,7 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -176,7 +182,7 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
@@ -200,7 +206,7 @@ fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memor
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -213,7 +219,10 @@ fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memor
         }
     );
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "tiling off must pull the Maximize neighbour back before Layout Memory is dropped: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -232,7 +241,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -266,7 +275,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(4)));
@@ -302,7 +311,7 @@ fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
     );
     for parked in [WindowId(2), WindowId(4)] {
         assert!(
-            slat_domain::frame_is_visible(world.borrow().frames[&parked], &[display]),
+            slat_platform_api::legacy::frame_is_visible(world.borrow().frames[&parked], &[display]),
             "{parked:?} must return to the visible area: {:?}",
             world.borrow().frames[&parked]
         );
@@ -321,7 +330,7 @@ fn stage_manager_pause_after_maximize_restores_parked_neighbours_on_resume() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -334,7 +343,10 @@ fn stage_manager_pause_after_maximize_restores_parked_neighbours_on_resume() {
     assert!(host.effective_tiling_enabled());
     assert!(!host.spaces.is_maximizing());
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "Stage Manager resume rebuilds the parked neighbour from the chain: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -352,7 +364,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -386,7 +398,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(4)));
@@ -406,7 +418,7 @@ fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
     host.on_tick();
     for parked in [WindowId(2), WindowId(4)] {
         assert!(
-            slat_domain::frame_is_visible(world.borrow().frames[&parked], &[display]),
+            slat_platform_api::legacy::frame_is_visible(world.borrow().frames[&parked], &[display]),
             "{parked:?} must be restored before Stage Manager resumes: {:?}",
             world.borrow().frames[&parked]
         );

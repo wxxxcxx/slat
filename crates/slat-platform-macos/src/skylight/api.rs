@@ -1,8 +1,8 @@
-use crate::legacy::{DisplayId, ReadError, SpaceId, SpaceType, WindowId, WindowLimits};
 use libloading::Library;
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
 };
+use slat_platform_api::legacy::{DisplayId, ReadError, SpaceId, SpaceType, WindowId, WindowLimits};
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 

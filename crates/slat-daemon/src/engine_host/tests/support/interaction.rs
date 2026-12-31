@@ -24,7 +24,11 @@ impl BackdropPresenting for NullBackdrop {
 pub(crate) struct TestInteraction;
 
 impl InteractionPresenting for TestInteraction {
-    fn update_split_handles(&mut self, _placements: &[slat_domain::SplitHandlePlacement]) {}
+    fn update_split_handles(
+        &mut self,
+        _placements: &[slat_platform_api::legacy::SplitHandlePlacement],
+    ) {
+    }
     fn set_cursor(&mut self, _cursor: PointerCursor) {}
 }
 
@@ -36,7 +40,8 @@ pub(crate) struct RecordingInteraction {
     pub(crate) placements: RecordedPlacements,
     /// The Slot Drag Handle placements this presenter last received per Space,
     /// including the daemon-computed visible difference (ADR-0043 §2).
-    pub(crate) slot_placements: Rc<RefCell<Vec<slat_domain::SlotDragHandlePlacement>>>,
+    pub(crate) slot_placements:
+        Rc<RefCell<Vec<slat_platform_api::legacy::SlotDragHandlePlacement>>>,
     /// Simulated layer identity per Space and per split boundary. The
     /// production presenter keys its layers the same way, so an unchanged key
     /// after an update is the seam-level proof that the layer was reused
@@ -49,19 +54,25 @@ pub(crate) struct RecordingInteraction {
     /// frame.
     pub(crate) toasts: Rc<RefCell<Vec<ToastRecord>>>,
     /// The resolved style each Toast was presented with, in call order.
-    pub(crate) toast_specs: Rc<RefCell<Vec<slat_domain::ToastPresentationSpec>>>,
+    pub(crate) toast_specs: Rc<RefCell<Vec<slat_platform_api::legacy::ToastPresentationSpec>>>,
     /// Every display set this presenter was asked to keep Toast windows for.
     pub(crate) toast_displays: Rc<RefCell<Vec<Vec<(DisplayId, Rect)>>>>,
 }
 
-pub(crate) type ToastRecord = (DisplayId, slat_domain::ToastText, Rect, Rect);
+pub(crate) type ToastRecord = (DisplayId, slat_platform_api::legacy::ToastText, Rect, Rect);
 
-pub(crate) type SplitHandleWindowKey = (SpaceId, slat_domain::NodeId, usize);
+pub(crate) type SplitHandleWindowKey = (SpaceId, slat_platform_api::legacy::NodeId, usize);
 
 pub(crate) type SplitHandleWindows = Rc<RefCell<BTreeMap<SplitHandleWindowKey, u64>>>;
 
-pub(crate) type RecordedPlacements =
-    Rc<RefCell<Vec<(SpaceId, Vec<slat_domain::SplitHandlePlacement>)>>>;
+pub(crate) type RecordedPlacements = Rc<
+    RefCell<
+        Vec<(
+            SpaceId,
+            Vec<slat_platform_api::legacy::SplitHandlePlacement>,
+        )>,
+    >,
+>;
 
 impl RecordingInteraction {
     pub(crate) fn next_handle_window(&self) -> u64 {
@@ -83,7 +94,10 @@ impl RecordingInteraction {
 }
 
 impl InteractionPresenting for RecordingInteraction {
-    fn update_slot_drag_handle(&mut self, placement: Option<slat_domain::SlotDragHandlePlacement>) {
+    fn update_slot_drag_handle(
+        &mut self,
+        placement: Option<slat_platform_api::legacy::SlotDragHandlePlacement>,
+    ) {
         match placement {
             Some(placement) => {
                 let space = placement.space_id;
@@ -99,7 +113,7 @@ impl InteractionPresenting for RecordingInteraction {
     fn update_slot_drag_handle_for_space(
         &mut self,
         space: SpaceId,
-        placement: Option<slat_domain::SlotDragHandlePlacement>,
+        placement: Option<slat_platform_api::legacy::SlotDragHandlePlacement>,
     ) {
         match placement {
             Some(placement) => {
@@ -126,13 +140,16 @@ impl InteractionPresenting for RecordingInteraction {
         }
     }
 
-    fn update_split_handles(&mut self, placements: &[slat_domain::SplitHandlePlacement]) {
+    fn update_split_handles(
+        &mut self,
+        placements: &[slat_platform_api::legacy::SplitHandlePlacement],
+    ) {
         self.calls.borrow_mut().push((SpaceId(0), placements.len()));
     }
     fn update_split_handles_for_space(
         &mut self,
         space: SpaceId,
-        placements: &[slat_domain::SplitHandlePlacement],
+        placements: &[slat_platform_api::legacy::SplitHandlePlacement],
     ) {
         let active: BTreeSet<_> = placements
             .iter()
@@ -206,8 +223,8 @@ impl InteractionPresenting for RecordingInteraction {
         display: &DisplayId,
         display_frame: Rect,
         visible_frame: Rect,
-        text: &slat_domain::ToastText,
-        spec: &slat_domain::ToastPresentationSpec,
+        text: &slat_platform_api::legacy::ToastText,
+        spec: &slat_platform_api::legacy::ToastPresentationSpec,
     ) {
         self.toast_specs.borrow_mut().push(*spec);
         self.toasts.borrow_mut().push((
@@ -256,14 +273,18 @@ impl DualPresentation {
         }
     }
 
-    fn domain_text(text: &slat_platform_api::ToastText) -> slat_domain::ToastText {
+    fn domain_text(text: &slat_platform_api::ToastText) -> slat_platform_api::legacy::ToastText {
         let level = match text.level {
-            slat_platform_api::ToastLevel::Info => slat_domain::ToastLevel::Info,
-            slat_platform_api::ToastLevel::Success => slat_domain::ToastLevel::Success,
-            slat_platform_api::ToastLevel::Warning => slat_domain::ToastLevel::Warning,
-            slat_platform_api::ToastLevel::Error => slat_domain::ToastLevel::Error,
+            slat_platform_api::ToastLevel::Info => slat_platform_api::legacy::ToastLevel::Info,
+            slat_platform_api::ToastLevel::Success => {
+                slat_platform_api::legacy::ToastLevel::Success
+            }
+            slat_platform_api::ToastLevel::Warning => {
+                slat_platform_api::legacy::ToastLevel::Warning
+            }
+            slat_platform_api::ToastLevel::Error => slat_platform_api::legacy::ToastLevel::Error,
         };
-        slat_domain::ToastText {
+        slat_platform_api::legacy::ToastText {
             primary: text.primary.clone(),
             secondary: text.secondary.clone(),
             level,
@@ -271,8 +292,10 @@ impl DualPresentation {
         }
     }
 
-    fn domain_color(color: slat_platform_api::ToastColor) -> slat_domain::BackdropColor {
-        use slat_domain::{BackdropColor, PresentationColor};
+    fn domain_color(
+        color: slat_platform_api::ToastColor,
+    ) -> slat_platform_api::legacy::BackdropColor {
+        use slat_platform_api::legacy::{BackdropColor, PresentationColor};
         match color {
             slat_platform_api::ToastColor::None => BackdropColor::None,
             slat_platform_api::ToastColor::White => {
@@ -290,8 +313,8 @@ impl DualPresentation {
 
     fn domain_toast_spec(
         spec: &slat_platform_api::ToastSpec,
-    ) -> slat_domain::ToastPresentationSpec {
-        use slat_domain::{ToastEasing, ToastPosition};
+    ) -> slat_platform_api::legacy::ToastPresentationSpec {
+        use slat_platform_api::legacy::{ToastEasing, ToastPosition};
         let position = match spec.position {
             slat_platform_api::ToastPosition::TopLeft => ToastPosition::TopLeft,
             slat_platform_api::ToastPosition::TopCenter => ToastPosition::TopCenter,
@@ -305,20 +328,20 @@ impl DualPresentation {
             slat_platform_api::ToastEasing::Linear => ToastEasing::Linear,
             slat_platform_api::ToastEasing::EaseOut => ToastEasing::EaseOut,
         };
-        slat_domain::ToastPresentationSpec {
+        slat_platform_api::legacy::ToastPresentationSpec {
             color: Self::domain_color(spec.color),
             background: Self::domain_color(spec.background),
             background_alpha: spec.background_alpha,
             corner_radius: spec.corner_radius,
             padding_x: spec.padding_x,
             padding_y: spec.padding_y,
-            shadow: slat_domain::ToastShadowSpec {
+            shadow: slat_platform_api::legacy::ToastShadowSpec {
                 enabled: spec.shadow.enabled,
                 opacity: spec.shadow.opacity,
                 radius: spec.shadow.radius,
                 offset_y: spec.shadow.offset_y,
             },
-            stroke: slat_domain::ToastStrokeSpec {
+            stroke: slat_platform_api::legacy::ToastStrokeSpec {
                 color: Self::domain_color(spec.stroke.color),
                 width: spec.stroke.width,
             },

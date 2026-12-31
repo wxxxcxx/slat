@@ -1,7 +1,7 @@
 //! Revealing the Stand-In cluster and its controls from hover and click.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The engine only ever holds `Box<dyn EngineStandIns>`, and production puts
 /// `ManagedStandIns` there. A recording `EngineStandIns` bypasses that wrapper,
@@ -285,7 +285,7 @@ fn a_click_on_a_hidden_cluster_focuses_the_real_window() {
     host.refresh_standin_control_capabilities();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::default(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::default(),
         origin: PointerOrigin::Local,
         point: close_control_center(),
     });

@@ -1,11 +1,11 @@
 use super::desktop::select_standard_windows;
 use super::gap_reporter::EnumerationGapReporter;
 use crate::accessibility::AXWindowFacts;
-use crate::legacy::{
+use crate::window_snapshot::{EnumerationGapReason, WindowEnumerationGap, WindowSnapshot};
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId, ReadError, Rect, Window,
     WindowFilterOptions, WindowId, WindowLayer,
 };
-use crate::window_snapshot::{EnumerationGapReason, WindowEnumerationGap, WindowSnapshot};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

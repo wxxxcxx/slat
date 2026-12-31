@@ -1,7 +1,7 @@
 //! Stand-in flight timeline driver on `EngineHost`.
 //!
 //! All flight state and deadline tracking live in `self.presentation`
-//! (`slat_domain::NativeAnim`). Takeoff hands one `NSAnimationContext` tween
+//! (`slat_platform_api::legacy::NativeAnim`). Takeoff hands one `NSAnimationContext` tween
 //! to AppKit and the engine lands the exact target when the deadline elapses
 //! (ADR-0047 Amendment).
 
@@ -10,7 +10,9 @@ mod interrupt;
 mod stand_in;
 
 use super::*;
-use slat_domain::{DiagnosticEvent, DiagnosticLevel, LogicalWindowId, SpaceId, frame_write_axes};
+use slat_platform_api::legacy::{
+    DiagnosticEvent, DiagnosticLevel, LogicalWindowId, SpaceId, frame_write_axes,
+};
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -69,7 +71,7 @@ where
     pub(in crate::engine_host) fn stand_in_frame_animation(
         &self,
         window_id: LogicalWindowId,
-    ) -> Option<slat_domain::FlightState> {
+    ) -> Option<slat_platform_api::legacy::FlightState> {
         self.presentation
             .flight_state(window_id)
             .filter(|flight| flight.start.is_some())
@@ -79,7 +81,7 @@ where
     pub(in crate::engine_host) fn frame_animation(
         &self,
         window_id: WindowId,
-    ) -> Option<slat_domain::FlightState> {
+    ) -> Option<slat_platform_api::legacy::FlightState> {
         self.stand_in_frame_animation(LogicalWindowId(u64::from(window_id.0)))
     }
 }

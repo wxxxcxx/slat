@@ -1,8 +1,10 @@
 use super::types::{
     DaemonDetails, DaemonHotkeyTap, DaemonStatus, LocalStatus, StatusDisplay, StatusWindow,
 };
-use slat_domain::{DisplayAndSpaceReading, PermissionReading, WindowFilterOptions, WindowReading};
 use slat_ipc::RPCResponse;
+use slat_platform_api::legacy::{
+    DisplayAndSpaceReading, PermissionReading, WindowFilterOptions, WindowReading,
+};
 
 pub(crate) fn collect_local<D>(desktop: &D) -> LocalStatus
 where

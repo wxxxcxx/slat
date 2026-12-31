@@ -37,7 +37,7 @@ fn pausing_drag_host() -> (
             window_reading: Box::new(ScriptedDesktop::default()),
             display_reading: Box::new(ScriptedDesktop::default()),
             diagnostics: Box::new(RecordingDiagnostics::new(
-                slat_domain::DiagnosticCategory::StandinSpace,
+                slat_platform_api::legacy::DiagnosticCategory::StandinSpace,
             )),
         },
         500,
@@ -50,14 +50,15 @@ fn pausing_drag_host() -> (
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree().clone();
-    let placement = slat_domain::split_handle_placements(&tree, display)
+    let placement = slat_platform_api::legacy::split_handle_placements(&tree, display)
         .into_iter()
         .find(|placement| {
             tree.find_node(placement.split_id)
                 .is_some_and(|node| node.all_leaves().len() == 2)
         })
         .expect("the two-window tree exposes one root Split handle");
-    let horizontal = placement.orientation == slat_domain::SplitOrientation::Horizontal;
+    let horizontal =
+        placement.orientation == slat_platform_api::legacy::SplitOrientation::Horizontal;
     let centre = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
@@ -88,7 +89,7 @@ fn a_split_handle_pause_keeps_the_cover_at_the_dragged_frame_until_release() {
     let (mut host, writer, snapshots, frames, parks, centre, horizontal) = pausing_drag_host();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: centre,
     });
@@ -239,7 +240,7 @@ fn a_split_handle_pause_keeps_the_cover_at_the_dragged_frame_until_release() {
 fn split_handle_suppression_survives_the_loop_boundary_that_clears_the_transition_set() {
     let (mut host, _writer, snapshots, _frames, parks, centre, horizontal) = pausing_drag_host();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: centre,
     });
@@ -282,7 +283,7 @@ fn split_handle_suppression_survives_the_loop_boundary_that_clears_the_transitio
 fn a_cancelled_split_handle_drag_lifts_its_parking_suppression() {
     let (mut host, _writer, _snapshots, _frames, _parks, centre, horizontal) = pausing_drag_host();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: centre,
     });

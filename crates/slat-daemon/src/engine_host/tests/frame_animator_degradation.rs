@@ -5,7 +5,7 @@
 
 use super::frame_animator::{frame_config, rect};
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
@@ -87,7 +87,7 @@ fn start_flight(host: &mut Host, window_id: WindowId, from: Rect, _to: Rect, now
     );
     let pass = PassFacts {
         origin: PassOrigin::Command,
-        space_visibility: slat_domain::SpaceVisibility::Visible,
+        space_visibility: slat_platform_api::legacy::SpaceVisibility::Visible,
         screen_bounds: display.visible_frame,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -99,7 +99,7 @@ fn start_flight(host: &mut Host, window_id: WindowId, from: Rect, _to: Rect, now
         &pass,
         WindowLimits::unconstrained(),
         false,
-        slat_domain::LayoutChangeKind::TargetChanged,
+        slat_platform_api::legacy::LayoutChangeKind::TargetChanged,
     );
     assert!(matches!(decision, PresentationDecision::Begin { .. }));
     host.presentation.began(&[PresentationBegin {

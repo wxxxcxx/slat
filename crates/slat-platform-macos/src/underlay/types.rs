@@ -1,4 +1,4 @@
-use crate::legacy::{BackdropState, BackdropSurfaceKey, Rect, SpaceId};
+use slat_platform_api::legacy::{BackdropState, BackdropSurfaceKey, Rect, SpaceId};
 
 /// One drawn band layer and the facts a probe may assert about it.
 #[derive(Debug, Clone, Copy, PartialEq)]

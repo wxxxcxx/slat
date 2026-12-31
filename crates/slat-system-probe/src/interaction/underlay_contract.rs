@@ -4,7 +4,7 @@ use super::panel_hit::{
 };
 use crate::*;
 use objc2_app_kit::NSScreen;
-use slat_domain::{BackdropSurface, BackdropSurfaceKey};
+use slat_platform_api::legacy::{BackdropSurface, BackdropSurfaceKey};
 
 /// The per-Space Underlay contract: one resident `BelowNormal(1)` panel that
 /// draws backdrop bands and **nothing interactive**.
@@ -41,7 +41,7 @@ pub(crate) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     })?;
     let band = BackdropSurface {
         key: BackdropSurfaceKey::Window(LogicalWindowId(1)),
-        state: slat_domain::BackdropState::Maximized,
+        state: slat_platform_api::legacy::BackdropState::Maximized,
         rect: display.visible_frame,
         corner_radius: 16.0,
     };

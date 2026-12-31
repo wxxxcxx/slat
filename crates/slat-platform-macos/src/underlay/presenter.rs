@@ -3,13 +3,13 @@ use super::panel::UnderlayPanel;
 use super::plan::UnderlayPlan;
 use super::types::UnderlayPanelAttributes;
 use crate::input_shape;
-use crate::legacy::{
-    BackdropPresentationSpec, BackdropPresenting, BackdropSurface, DiagnosticsReporting, Rect,
-    SpaceId,
-};
 use crate::overlay::{SpaceAffinity, visible_spaces};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSWindowCollectionBehavior, NSWindowLevel};
+use slat_platform_api::legacy::{
+    BackdropPresentationSpec, BackdropPresenting, BackdropSurface, DiagnosticsReporting, Rect,
+    SpaceId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Main-thread-owned Underlay panels, one per Space.
@@ -148,7 +148,11 @@ impl SystemUnderlay {
 
     pub fn level(&self) -> NSWindowLevel {
         self.active_panel().map_or_else(
-            || crate::presentation::window_level(crate::legacy::BACKDROP_BAND_WINDOW_LEVEL),
+            || {
+                crate::presentation::window_level(
+                    slat_platform_api::legacy::BACKDROP_BAND_WINDOW_LEVEL,
+                )
+            },
             |panel| panel.window.level(),
         )
     }

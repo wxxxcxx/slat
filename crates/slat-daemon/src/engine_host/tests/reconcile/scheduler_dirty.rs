@@ -1,7 +1,7 @@
 //! Dirty marks, tick gating and the completed-reconcile counter.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn engine_loop_status_includes_dirty_reason_counts_and_completed_reconciles() {
@@ -148,7 +148,9 @@ fn window_facts_only_mark_dirty_until_the_next_tick() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let reads = world.borrow().reads;
-    host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
+    host.on_window_fact(slat_platform_api::legacy::WindowFactChange::Moved(
+        WindowId(1),
+    ));
     assert_eq!(
         world.borrow().reads,
         reads,
@@ -270,7 +272,7 @@ fn a_move_recorded_outside_the_sync_pass_marks_the_scheduler_dirty() {
     );
     host.start();
     // Establish the baseline with only the startup window present.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     let _ = host.scheduler.take_for_tick();
     desktop
         .state()

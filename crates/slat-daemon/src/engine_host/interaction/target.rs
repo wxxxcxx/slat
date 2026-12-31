@@ -16,7 +16,7 @@
 //! delay expired, and could still be pressed.
 
 use crate::engine_host::EngineHost;
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticsReporting, DisplayInfo, InteractionPresentationSpec, LogicalWindowId, Point,
     ProcessId, Window, WindowWriting,
 };
@@ -57,7 +57,7 @@ where
 
     /// The current Space when a hover target could exist: a maximizing Space
     /// or a Space with no view has nothing to resolve.
-    fn hoverable_space(&self) -> Option<slat_domain::SpaceId> {
+    fn hoverable_space(&self) -> Option<slat_platform_api::legacy::SpaceId> {
         let space = self.spaces.current_space()?;
         if self.space_is_maximizing(space) || self.spaces.current_view().is_none() {
             return None;
@@ -132,7 +132,7 @@ where
         let presentation = InteractionPresentationSpec::default();
         let own_process = ProcessId(std::process::id() as i32);
         let tiled_at = |windows: &[Window]| {
-            slat_domain::hovered_tiled_window(
+            slat_platform_api::legacy::hovered_tiled_window(
                 &tree,
                 display.visible_frame,
                 presentation,
@@ -149,7 +149,7 @@ where
         // pointer that left the tiled area.
         let in_slot_geometry = tiled_at(&[]).is_some();
         let in_divider_geometry =
-            slat_domain::split_handle_placements(&tree, display.visible_frame)
+            slat_platform_api::legacy::split_handle_placements(&tree, display.visible_frame)
                 .iter()
                 .any(|placement| placement.handle_rect.contains(point));
         if !in_slot_geometry && !in_divider_geometry {

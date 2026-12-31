@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::moved_window_host;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn rules_explain_reports_the_matched_rule_and_matches_the_dump() {
@@ -25,7 +25,7 @@ fn rules_explain_reports_the_matched_rule_and_matches_the_dump() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     let explain = host.explain_rule_window(WindowId(2));
     assert_eq!(explain.exists, Some(true));
@@ -86,7 +86,7 @@ fn rules_explain_distinguishes_no_match_unmanaged_not_found_and_unreadable() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // A window that existed at startup was never adopted: the Decision says
     // so, and `status --windows` prints the same terminal state.
@@ -219,8 +219,8 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
     );
 
     // The still-matching rule must not move the window straight back.
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves.len(),
         moves_after_first
@@ -254,7 +254,7 @@ fn rules_undo_reports_partial_when_the_engine_commit_fails() {
             false,
             FocusOwner::None,
         ),
-        slat_domain::ContainerSpaceMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved
     ));
     desktop.state().borrow_mut().move_applies_membership = true;
 
@@ -331,7 +331,7 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     // adoptExisting=false leaves the pre-existing window unadopted.
     assert_eq!(
         host.rule_ledgers.decisions.get(LogicalWindowId(2)),
@@ -352,8 +352,8 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
     // The rule still matches the window, but the terminal Undone state keeps
     // it from moving again after the reconcile adopts the visible Space.
     let moves = desktop.state().borrow().space_moves.len();
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), moves);
     assert_eq!(
         host.spaces.window_space(LogicalWindowId(2)),
@@ -382,7 +382,7 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.spaces.rule_class_override(LogicalWindowId(2)),
         Some(WindowClass::Floating)

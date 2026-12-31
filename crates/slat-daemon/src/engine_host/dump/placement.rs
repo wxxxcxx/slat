@@ -7,7 +7,7 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     /// WindowServer bounds for the real window, read in the same dump call so
     /// the frame does not trail Slat's own writes behind the AX snapshot.
     pub(in crate::engine_host) real_bounds: Option<Rect>,
-    pub(in crate::engine_host) memory: &'a slat_domain::LayoutMemory,
+    pub(in crate::engine_host) memory: &'a slat_platform_api::legacy::LayoutMemory,
     pub(in crate::engine_host) focus_owner: &'a FocusOwner,
     /// The owning display of the Known Space, and the rule tier that named it.
     /// Both are `None` for an unowned Space.
@@ -16,19 +16,19 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
 }
 
 fn container_json(
-    node: &slat_domain::ContainerNode,
+    node: &slat_platform_api::legacy::ContainerNode,
     focus_owner: FocusOwner,
     resolve_surface: &impl Fn(LogicalWindowId) -> Option<u32>,
 ) -> serde_json::Value {
     let container_id = ContainerId::tiling(node.id()).to_string();
     match node {
-        slat_domain::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
+        slat_platform_api::legacy::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
             "containerId": container_id,
             "kind": "leaf",
             "windowId": resolve_surface(*window_id).map(|id| id.to_string()),
             "focused": focus_owner == FocusOwner::Tiling(*window_id),
         }),
-        slat_domain::ContainerNode::Split {
+        slat_platform_api::legacy::ContainerNode::Split {
             orientation,
             children,
             ratios,
@@ -37,8 +37,8 @@ fn container_json(
             "containerId": container_id,
             "kind": "split",
             "orientation": match orientation {
-                slat_domain::SplitOrientation::Horizontal => "horizontal",
-                slat_domain::SplitOrientation::Vertical => "vertical",
+                slat_platform_api::legacy::SplitOrientation::Horizontal => "horizontal",
+                slat_platform_api::legacy::SplitOrientation::Vertical => "vertical",
             },
             "ratios": ratios,
             "focused": false,
@@ -50,22 +50,26 @@ fn container_json(
 }
 
 pub(in crate::engine_host) fn dump_space_kind(
-    kind: slat_domain::SpaceType,
+    kind: slat_platform_api::legacy::SpaceType,
 ) -> slat_ipc::DumpSpaceKind {
     match kind {
-        slat_domain::SpaceType::UserDesktop => slat_ipc::DumpSpaceKind::UserDesktop,
-        slat_domain::SpaceType::FullscreenApp => slat_ipc::DumpSpaceKind::FullscreenApp,
-        slat_domain::SpaceType::Other(_) => slat_ipc::DumpSpaceKind::Other,
+        slat_platform_api::legacy::SpaceType::UserDesktop => slat_ipc::DumpSpaceKind::UserDesktop,
+        slat_platform_api::legacy::SpaceType::FullscreenApp => {
+            slat_ipc::DumpSpaceKind::FullscreenApp
+        }
+        slat_platform_api::legacy::SpaceType::Other(_) => slat_ipc::DumpSpaceKind::Other,
     }
 }
 
 pub(in crate::engine_host) fn dump_owner_rule(
-    rule: slat_domain::OwnerRule,
+    rule: slat_platform_api::legacy::OwnerRule,
 ) -> slat_ipc::DumpOwnerRule {
     match rule {
-        slat_domain::OwnerRule::Showing => slat_ipc::DumpOwnerRule::Showing,
-        slat_domain::OwnerRule::ActiveShowing => slat_ipc::DumpOwnerRule::ActiveShowing,
-        slat_domain::OwnerRule::ListedOnly => slat_ipc::DumpOwnerRule::ListedOnly,
+        slat_platform_api::legacy::OwnerRule::Showing => slat_ipc::DumpOwnerRule::Showing,
+        slat_platform_api::legacy::OwnerRule::ActiveShowing => {
+            slat_ipc::DumpOwnerRule::ActiveShowing
+        }
+        slat_platform_api::legacy::OwnerRule::ListedOnly => slat_ipc::DumpOwnerRule::ListedOnly,
     }
 }
 
@@ -92,7 +96,7 @@ where
             .known_spaces()
             .into_iter()
             .map(|space| {
-                let owner = slat_domain::owner_display(&displays, space);
+                let owner = slat_platform_api::legacy::owner_display(&displays, space);
                 let tree = self.spaces.tree_for_space(space);
                 let floating = self.spaces.floating_layer_for_space(space);
                 let focus_owner = self.spaces.focus_in_space(space, self.focus_event());
@@ -137,7 +141,7 @@ where
             String,
             Vec<(
                 SpaceId,
-                slat_domain::OwnerRule,
+                slat_platform_api::legacy::OwnerRule,
                 Option<slat_ipc::DumpSpaceKind>,
             )>,
         >::new();
@@ -156,7 +160,7 @@ where
                 // that owns it, the same answer presentation and restore use
                 // (ADR-0035). The rule tier travels with the group so the dump
                 // can say why this display was chosen.
-                match slat_domain::owner_display_with_rule(&displays, space.id) {
+                match slat_platform_api::legacy::owner_display_with_rule(&displays, space.id) {
                     Some(owned) => spaces_by_display
                         .entry(owned.display.id.0.clone())
                         .or_default()
@@ -173,7 +177,7 @@ where
             if !placed.insert(*space) {
                 continue;
             }
-            match slat_domain::owner_display_with_rule(&displays, *space) {
+            match slat_platform_api::legacy::owner_display_with_rule(&displays, *space) {
                 Some(owned) => spaces_by_display
                     .entry(owned.display.id.0.clone())
                     .or_default()
@@ -302,7 +306,7 @@ where
     fn dump_space(
         &self,
         space: SpaceId,
-        owner: Option<(&DisplayInfo, slat_domain::OwnerRule)>,
+        owner: Option<(&DisplayInfo, slat_platform_api::legacy::OwnerRule)>,
         kind: Option<slat_ipc::DumpSpaceKind>,
         window_bounds: &HashMap<WindowId, Rect>,
         visible_spaces: Option<&BTreeSet<SpaceId>>,
@@ -371,9 +375,14 @@ where
                             layer: slat_ipc::DumpLayer::Floating,
                             layout: view.layout_memory().state_for_window(*window_id).map(
                                 |state| match state {
-                                    slat_domain::WindowTileState::Normal { frame }
-                                    | slat_domain::WindowTileState::Centered { frame, .. } => frame,
-                                    slat_domain::WindowTileState::SnapshotProxy {
+                                    slat_platform_api::legacy::WindowTileState::Normal {
+                                        frame,
+                                    }
+                                    | slat_platform_api::legacy::WindowTileState::Centered {
+                                        frame,
+                                        ..
+                                    } => frame,
+                                    slat_platform_api::legacy::WindowTileState::SnapshotProxy {
                                         proxy_rect,
                                         ..
                                     } => proxy_rect,

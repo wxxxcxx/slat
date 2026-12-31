@@ -1,7 +1,7 @@
 //! Visible-Space recovery and ordering for snapshot-proxy covers.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_visible_snapshot_proxy_with_no_presented_cover_is_re_presented() {
@@ -223,7 +223,10 @@ fn forgetting_a_window_from_another_space_reports_its_retired_standin() {
         .iter()
         .find(|event| event.message == "stand-in retired; window moved to another Space")
         .expect("the retire is diagnosed");
-    assert_eq!(retired.level, slat_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        retired.level,
+        slat_platform_api::legacy::DiagnosticLevel::Notice
+    );
     assert_eq!(
         retired.fields.get("reason").map(String::as_str),
         Some("window moved to another Space")

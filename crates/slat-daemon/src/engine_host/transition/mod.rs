@@ -1,14 +1,14 @@
 //! Layout transition orchestration on `EngineHost`.
 //!
-//! `slat_domain::NativeAnim` owns the single stand-in flight table (and
+//! `slat_platform_api::legacy::NativeAnim` owns the single stand-in flight table (and
 //! implements `LayoutPresentation` + `InterruptibleLayoutPresentation`
 //! directly); `layoutTransitionAnimation = false` selects
-//! `slat_domain::InstantPresentation` (ADR-0042 decision 3). This module
+//! `slat_platform_api::legacy::InstantPresentation` (ADR-0042 decision 3). This module
 //! wires layout passes, loop-boundary landings, and proxy-release flights.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DisplayInfo, LayoutEffect, LayoutPassReport, LogicalWindowId,
     PresentationBegin, Rect, SpaceId, WindowWriting, WriteIntent,
 };

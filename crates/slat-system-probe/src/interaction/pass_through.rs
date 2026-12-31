@@ -13,7 +13,7 @@ use crate::restore_probes::{
     wait_for_log_stage,
 };
 use crate::*;
-use slat_domain::{ProcessId, WindowId};
+use slat_platform_api::legacy::{ProcessId, WindowId};
 
 /// `RM-INPUT-001`: prove ordinary native titlebar and content drags stay
 /// application/macOS input. A held drag through another Slot creates no Slot

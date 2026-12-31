@@ -2,11 +2,11 @@
 
 use super::controls::*;
 use super::host::StandInHost;
-use crate::legacy::{
+use slat_core::{LogicalWindowId, Point, SpaceId, WindowId};
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DisplayInfo, ReadError, StandInControl, StandInControlAction,
     Window, contains_point,
 };
-use slat_core::{LogicalWindowId, Point, SpaceId, WindowId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -400,12 +400,12 @@ fn window_is_above_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::legacy::{
+    use crate::standin_controls::layout::standin_control_cluster;
+    use slat_platform_api::StandInHostPort;
+    use slat_platform_api::legacy::{
         ControlAvailability, StandInContent, StandInControlCapabilities,
         StandInControlsPresentationSpec, StandInPresenter,
     };
-    use crate::standin_controls::layout::standin_control_cluster;
-    use slat_platform_api::StandInHostPort;
 
     struct Recorder;
     impl StandInPresenter for Recorder {

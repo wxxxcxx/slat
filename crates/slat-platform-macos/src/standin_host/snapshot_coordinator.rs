@@ -3,7 +3,9 @@
 //! `StandInHost`.
 
 use super::runtime::SnapshotRuntime;
-use crate::legacy::{LogicalWindowId, SnapshotTarget, StandInContent, WindowId, WindowScreenshot};
+use slat_platform_api::legacy::{
+    LogicalWindowId, SnapshotTarget, StandInContent, WindowId, WindowScreenshot,
+};
 use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use std::collections::{BTreeMap, BTreeSet};
 

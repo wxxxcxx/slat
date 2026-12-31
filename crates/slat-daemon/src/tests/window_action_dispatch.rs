@@ -1,6 +1,6 @@
 use crate::rpc::window_action_response;
-use slat_domain::{CloseWindowOutcome, EngineCommandResult, QuitAppOutcome};
 use slat_ipc::RPCMethod;
+use slat_platform_api::legacy::{CloseWindowOutcome, EngineCommandResult, QuitAppOutcome};
 
 #[test]
 fn window_action_rpc_methods_round_trip_their_names() {

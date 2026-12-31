@@ -140,8 +140,8 @@ fn run_show(name: &str) -> i32 {
 
 /// The colour spelling the config accepts, so `config effective` prints a
 /// value the user can paste back.
-fn color_name(color: slat_domain::BackdropColor) -> String {
-    use slat_domain::{BackdropColor, PresentationColor};
+fn color_name(color: slat_platform_api::legacy::BackdropColor) -> String {
+    use slat_platform_api::legacy::{BackdropColor, PresentationColor};
     match color {
         BackdropColor::None => "none".to_owned(),
         BackdropColor::Semantic(PresentationColor::White) => "white".to_owned(),

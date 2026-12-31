@@ -1,8 +1,8 @@
-use slat_domain::{
+use slat_ipc::{RPCMethod, RPCRequest};
+use slat_platform_api::legacy::{
     DestroySpaceTarget, DisplayTarget, HotkeyCommand, KeyBinding, LayoutRatioAction,
     MoveSpaceTarget, SpaceTarget,
 };
-use slat_ipc::{RPCMethod, RPCRequest};
 use std::collections::HashMap;
 
 pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) -> RPCRequest {

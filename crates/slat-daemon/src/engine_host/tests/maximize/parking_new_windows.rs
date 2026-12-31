@@ -18,7 +18,7 @@ fn new_standard_window_exits_maximize_but_sheets_and_file_panels_keep_their_fram
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -100,7 +100,10 @@ fn new_standard_window_exits_maximize_but_sheets_and_file_panels_keep_their_fram
     );
     assert_eq!(host.spaces.maximize_target(), None);
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&standard_id], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&standard_id],
+            &[display]
+        ),
         "the new window is laid out in the restored ordinary layout: {:?}",
         world.borrow().frames[&standard_id]
     );
@@ -121,7 +124,7 @@ fn maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space(
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -198,7 +201,7 @@ fn maximize_target_uses_the_live_focus_read_not_the_event_trace() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(
@@ -230,7 +233,7 @@ fn maximize_refuses_rather_than_falls_back_when_the_live_read_fails() {
         "an unreadable live read is not evidence of a managed focus"
     );
     assert!(
-        !host.hotkey_should_consume(slat_domain::HotkeyAction::Maximize),
+        !host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::Maximize),
         "the press is never silently applied to a remembered window"
     );
 }
@@ -251,7 +254,7 @@ fn background_focus_adoption_respects_maximize_target() {
     assert!(matches!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     ));
     world.borrow_mut().snapshot_pending = true;

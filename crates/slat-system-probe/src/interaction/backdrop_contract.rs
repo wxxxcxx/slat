@@ -1,5 +1,5 @@
 use crate::*;
-use slat_domain::{
+use slat_platform_api::legacy::{
     BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec, ProxyInventory,
 };
 use slat_platform_macos::{
@@ -160,7 +160,7 @@ pub(super) fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
         Some(space),
         &[BackdropSurface {
             key: BackdropSurfaceKey::Window(LogicalWindowId(4)),
-            state: slat_domain::BackdropState::DragSource,
+            state: slat_platform_api::legacy::BackdropState::DragSource,
             rect: Rect::new(0.0, 0.0, 100.0, 100.0),
             corner_radius: 16.0,
         }],

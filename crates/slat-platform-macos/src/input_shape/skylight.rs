@@ -1,4 +1,3 @@
-use crate::legacy::Rect;
 use libloading::Library;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -6,6 +5,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSDate, NSRect, NSRunLoop, NSSize};
+use slat_platform_api::legacy::Rect;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
@@ -88,7 +88,7 @@ pub(crate) fn ensure_supported(marker: MainThreadMarker) -> Result<(), String> {
 /// overlay presenter attaches this in ticket 02.
 pub(crate) fn ensure_supported_with_diagnostics(
     marker: MainThreadMarker,
-    diagnostics: &dyn crate::legacy::DiagnosticsReporting,
+    diagnostics: &dyn slat_platform_api::legacy::DiagnosticsReporting,
 ) -> Result<(), String> {
     let result = ensure_supported(marker);
     static REPORTED: OnceLock<()> = OnceLock::new();
@@ -104,7 +104,7 @@ pub(crate) fn ensure_supported_with_diagnostics(
 /// available.
 pub(crate) fn ensure_supported_with_diagnostics_or_none(
     marker: MainThreadMarker,
-    diagnostics: Option<&dyn crate::legacy::DiagnosticsReporting>,
+    diagnostics: Option<&dyn slat_platform_api::legacy::DiagnosticsReporting>,
 ) -> bool {
     match diagnostics {
         Some(diagnostics) => ensure_supported_with_diagnostics(marker, diagnostics).is_ok(),
@@ -116,15 +116,15 @@ pub(crate) fn ensure_supported_with_diagnostics_or_none(
 /// receives it. Separated from the live probe so the payload is deterministic.
 pub(super) fn record_capability(
     result: &Result<(), String>,
-    diagnostics: &dyn crate::legacy::DiagnosticsReporting,
+    diagnostics: &dyn slat_platform_api::legacy::DiagnosticsReporting,
 ) {
     let mut fields = std::collections::BTreeMap::new();
     match result {
         Ok(()) => {
             fields.insert("status".into(), "supported".into());
             fields.insert("selfCheck".into(), "pass".into());
-            diagnostics.report(crate::legacy::DiagnosticEvent::new(
-                crate::legacy::DiagnosticLevel::Notice,
+            diagnostics.report(slat_platform_api::legacy::DiagnosticEvent::new(
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "input shape capability",
                 fields,
                 std::collections::BTreeMap::new(),
@@ -134,8 +134,8 @@ pub(super) fn record_capability(
             fields.insert("status".into(), "unsupported".into());
             fields.insert("selfCheck".into(), "fail".into());
             fields.insert("reason".into(), error.clone());
-            diagnostics.report(crate::legacy::DiagnosticEvent::new(
-                crate::legacy::DiagnosticLevel::Error,
+            diagnostics.report(slat_platform_api::legacy::DiagnosticEvent::new(
+                slat_platform_api::legacy::DiagnosticLevel::Error,
                 "input shape unavailable",
                 fields,
                 std::collections::BTreeMap::new(),

@@ -41,30 +41,30 @@ pub(crate) fn dispatch_space_lifecycle<A: PlatformAssembly>(
     }
 }
 
-fn create_space_payload(outcome: slat_domain::CreateSpaceOutcome) -> Value {
+fn create_space_payload(outcome: slat_platform_api::legacy::CreateSpaceOutcome) -> Value {
     let mut payload = json!({"outcome": outcome.as_str()});
-    if let slat_domain::CreateSpaceOutcome::Created(id) = outcome {
+    if let slat_platform_api::legacy::CreateSpaceOutcome::Created(id) = outcome {
         payload["spaceId"] = json!(id.0);
     }
     payload
 }
 
-fn destroy_space_payload(outcome: slat_domain::DestroySpaceOutcome) -> Value {
+fn destroy_space_payload(outcome: slat_platform_api::legacy::DestroySpaceOutcome) -> Value {
     let mut payload = json!({"outcome": outcome.as_str()});
-    if let slat_domain::DestroySpaceOutcome::Destroyed(id) = outcome {
+    if let slat_platform_api::legacy::DestroySpaceOutcome::Destroyed(id) = outcome {
         payload["spaceId"] = json!(id.0);
     }
     payload
 }
 
-fn move_space_payload(outcome: slat_domain::MoveSpaceOutcome) -> Value {
+fn move_space_payload(outcome: slat_platform_api::legacy::MoveSpaceOutcome) -> Value {
     let mut payload = json!({"outcome": outcome.as_str()});
     match outcome {
-        slat_domain::MoveSpaceOutcome::Moved { space_id, index } => {
+        slat_platform_api::legacy::MoveSpaceOutcome::Moved { space_id, index } => {
             payload["spaceId"] = json!(space_id.0);
             payload["index"] = json!(index);
         }
-        slat_domain::MoveSpaceOutcome::NoChange(space_id) => {
+        slat_platform_api::legacy::MoveSpaceOutcome::NoChange(space_id) => {
             payload["spaceId"] = json!(space_id.0);
         }
         _ => {}

@@ -4,6 +4,9 @@
 
 #![forbid(unsafe_code)]
 
+#[forbid(unsafe_code)]
+pub mod legacy;
+
 mod capture;
 mod control_grace;
 mod controls;
@@ -57,6 +60,8 @@ pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
     WindowSnapshot, contains_point, fill_missing_sizes,
 };
+
+extern crate self as slat_platform_api;
 
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,

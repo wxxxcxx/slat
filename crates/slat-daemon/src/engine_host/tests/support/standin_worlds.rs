@@ -2,7 +2,7 @@
 //! readers.
 
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 // ---------------------------------------------------------------------------
 // stand-in Space reconciliation (standin-space/01)
@@ -20,11 +20,11 @@ pub(crate) fn host_with_standin_space_probe(
     // Distinct sinks per layer: the stand-in Space events must land in their
     // own `standin-space` reporter, never in the engine's.
     let engine_diagnostics =
-        TestDiagnostics::with_category(slat_domain::DiagnosticCategory::Engine);
+        TestDiagnostics::with_category(slat_platform_api::legacy::DiagnosticCategory::Engine);
     let desktop_diagnostics =
-        TestDiagnostics::with_category(slat_domain::DiagnosticCategory::Desktop);
+        TestDiagnostics::with_category(slat_platform_api::legacy::DiagnosticCategory::Desktop);
     let standin_diagnostics =
-        TestDiagnostics::with_category(slat_domain::DiagnosticCategory::StandinSpace);
+        TestDiagnostics::with_category(slat_platform_api::legacy::DiagnosticCategory::StandinSpace);
     let standins = StandInHost::from(standins)
         .with_writer(TestWriter(state.clone()))
         .with_window_reading(TestDesktop(state.clone()))
@@ -32,7 +32,7 @@ pub(crate) fn host_with_standin_space_probe(
         .with_diagnostics(standin_diagnostics.clone());
     let host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,

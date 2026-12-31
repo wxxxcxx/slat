@@ -48,7 +48,7 @@ fn lift_rig() -> LiftRig {
             window_reading: Box::new(ScriptedDesktop::default()),
             display_reading: Box::new(ScriptedDesktop::default()),
             diagnostics: Box::new(RecordingDiagnostics::new(
-                slat_domain::DiagnosticCategory::StandinSpace,
+                slat_platform_api::legacy::DiagnosticCategory::StandinSpace,
             )),
         },
         500,
@@ -86,7 +86,7 @@ fn lift_rig() -> LiftRig {
     }
 }
 
-fn slot_drag_handle_of(host: &LiftHost) -> slat_domain::SlotDragHandlePlacement {
+fn slot_drag_handle_of(host: &LiftHost) -> slat_platform_api::legacy::SlotDragHandlePlacement {
     let display = host.target_display().unwrap().visible_frame;
     let space = host.spaces.current_space().unwrap();
     let view = current_view(&host.spaces);
@@ -95,7 +95,7 @@ fn slot_drag_handle_of(host: &LiftHost) -> slat_domain::SlotDragHandlePlacement 
         &view.spine_tree(),
         view.focus_owner(host.focus_event()),
         display,
-        slat_domain::InteractionPresentationSpec::default(),
+        slat_platform_api::legacy::InteractionPresentationSpec::default(),
     )
     .expect("the focused tiled Slot exposes a Slot Drag Handle")
 }
@@ -121,7 +121,7 @@ fn target_point(host: &LiftHost) -> Point {
 
 fn mouse_down(rig: &mut LiftRig, point: Point) {
     rig.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -154,7 +154,7 @@ fn last_cover_frame(rig: &LiftRig, window: WindowId) -> Rect {
 
 /// The 95% lifted rect for a source Slot when the pointer holds `grab`.
 fn lifted_rect(slot: Rect, grab: Point, point: Point) -> Rect {
-    let lift = slat_domain::SlotDragLiftSpec::default();
+    let lift = slat_platform_api::legacy::SlotDragLiftSpec::default();
     let scaled = slot.scaled_about_center(lift.scale);
     Rect::new(
         point.x - (grab.x - slot.origin.x) * lift.scale,
@@ -212,7 +212,7 @@ fn pressing_the_handle_lifts_the_source_as_a_translucent_cover_and_parks_its_win
     let display = rig.host.target_display().unwrap().visible_frame;
     assert_eq!(
         park_at,
-        slat_domain::calculate_offscreen_rect(
+        slat_platform_api::legacy::calculate_offscreen_rect(
             slot.size,
             display,
             rig.host.spaces.config().offscreen_corner,
@@ -230,7 +230,7 @@ fn pressing_the_handle_lifts_the_source_as_a_translucent_cover_and_parks_its_win
     );
 
     // The cover is translucent for the length of the drag.
-    let alpha = slat_domain::SlotDragLiftSpec::default().alpha;
+    let alpha = slat_platform_api::legacy::SlotDragLiftSpec::default().alpha;
     assert_eq!(
         rig.opacities.borrow().as_slice(),
         &[(source, alpha)],
@@ -414,7 +414,7 @@ fn releasing_on_a_target_lands_the_source_on_the_target_slot_and_flies_the_cover
     assert_eq!(lifted[0].1, target_home, "it lands on the target Slot");
     assert_eq!(
         lifted[0].2,
-        slat_domain::SlotDragLiftSpec::default().landing_duration_ms
+        slat_platform_api::legacy::SlotDragLiftSpec::default().landing_duration_ms
     );
 
     // Opacity and suppression return with the gesture.

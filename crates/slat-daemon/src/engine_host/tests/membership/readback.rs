@@ -1,7 +1,7 @@
 //! Deferring and confirming Space membership reads and writebacks.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn an_unreadable_membership_readback_defers_instead_of_failing() {
@@ -23,14 +23,14 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .unreadable_window_spaces
         .insert(WindowId(2));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending),
@@ -52,7 +52,7 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -84,14 +84,14 @@ fn a_platform_that_applies_membership_immediately_confirms_on_the_next_tick() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending),
         "the dispatch tick still waits for the next reconcile's read"
     );
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -135,7 +135,7 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         !host.rule_ledgers.decisions.contains(LogicalWindowId(1))
@@ -159,7 +159,7 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
         state.window_spaces.insert(WindowId(1), vec![SpaceId(2)]);
         state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.rule_ledgers.decisions.get(LogicalWindowId(1)),
         Some(&RuleDecision::NotAdopted)

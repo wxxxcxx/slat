@@ -1,7 +1,7 @@
 use super::registry_ports;
 use super::writers::registry_writer;
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError,
     RescueOutcome, RestoreService, WindowFilterOptions, WindowWriting,
 };
@@ -59,10 +59,11 @@ where
         }
         match self.stage_manager.read() {
             Ok(enabled) => self.on_stage_manager_observation(
-                slat_domain::StageManagerObservation::Enabled(enabled),
+                slat_platform_api::legacy::StageManagerObservation::Enabled(enabled),
             ),
-            Err(reason) => self
-                .on_stage_manager_observation(slat_domain::StageManagerObservation::Failed(reason)),
+            Err(reason) => self.on_stage_manager_observation(
+                slat_platform_api::legacy::StageManagerObservation::Failed(reason),
+            ),
         }
     }
 
@@ -87,7 +88,10 @@ where
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let writer = registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
-            .with_policy(slat_domain::RESTORE_ATTEMPTS, restore_settle_delay())
+            .with_policy(
+                slat_platform_api::legacy::RESTORE_ATTEMPTS,
+                restore_settle_delay(),
+            )
             .try_orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
     }
 
@@ -125,7 +129,10 @@ where
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let writer = registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
-            .with_policy(slat_domain::RESTORE_ATTEMPTS, restore_settle_delay())
+            .with_policy(
+                slat_platform_api::legacy::RESTORE_ATTEMPTS,
+                restore_settle_delay(),
+            )
             .graceful_restore(&managed, &parked)
     }
 }
@@ -134,7 +141,7 @@ where
 ///
 /// Accessibility answers on the target application's main thread, so windows of
 /// one application cannot overlap and windows of different applications can.
-/// [`ParallelRestoreService`](slat_domain::ParallelRestoreService) encodes
+/// [`ParallelRestoreService`](slat_platform_api::legacy::ParallelRestoreService) encodes
 /// that split. Callers must call this before `start()`; a host without it keeps
 /// the sequential `RestoreService` (unit tests, probes).
 impl<D, W, G, S> EngineHost<D, W, G, S>
@@ -149,7 +156,7 @@ where
             desktop: self.desktop.clone(),
             writer: self.writer.clone(),
             diagnostics: self.desktop_diagnostics.clone(),
-            attempts: slat_domain::RESTORE_ATTEMPTS,
+            attempts: slat_platform_api::legacy::RESTORE_ATTEMPTS,
             settle: restore_settle_delay(),
             identity: None,
         }));
@@ -187,8 +194,13 @@ where
         };
         let reader = registry_ports::RegistryReader::new(&self.desktop, identity);
         let writer = registry_writer(&self.writer, identity);
-        slat_domain::ParallelRestoreService::new(&reader, &reader, &writer, &self.diagnostics)
-            .with_policy(self.attempts, self.settle)
-            .graceful_restore(managed, parked)
+        slat_platform_api::legacy::ParallelRestoreService::new(
+            &reader,
+            &reader,
+            &writer,
+            &self.diagnostics,
+        )
+        .with_policy(self.attempts, self.settle)
+        .graceful_restore(managed, parked)
     }
 }

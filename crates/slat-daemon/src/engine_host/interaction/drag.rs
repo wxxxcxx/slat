@@ -9,11 +9,11 @@ where
 {
     pub(in crate::engine_host) fn begin_slot_drag_at(
         &mut self,
-        origin: slat_domain::PointerOrigin,
-        point: slat_domain::Point,
+        origin: slat_platform_api::legacy::PointerOrigin,
+        point: slat_platform_api::legacy::Point,
     ) -> Option<SlotDragState> {
         let debug = crate::debug_seam::pointer_debug_enabled();
-        if origin != slat_domain::PointerOrigin::Local {
+        if origin != slat_platform_api::legacy::PointerOrigin::Local {
             if debug {
                 self.debug_pointer_stage("origin-not-local", origin, point, None);
             }
@@ -98,7 +98,7 @@ where
         }
         let slot_drag = SlotDragState::begin(
             point,
-            slat_domain::SlotDragContext {
+            slat_platform_api::legacy::SlotDragContext {
                 space_id: space,
                 tree: &tree,
                 memory: &memory,
@@ -118,10 +118,10 @@ where
     }
     fn slot_drag_windows_front_to_back(
         &mut self,
-        display: &slat_domain::DisplayInfo,
-        floating_ids: &[slat_domain::LogicalWindowId],
-        memory: &slat_domain::LayoutMemory,
-    ) -> Option<Vec<slat_domain::SlotDragWindowRect>> {
+        display: &slat_platform_api::legacy::DisplayInfo,
+        floating_ids: &[slat_platform_api::legacy::LogicalWindowId],
+        memory: &slat_platform_api::legacy::LayoutMemory,
+    ) -> Option<Vec<slat_platform_api::legacy::SlotDragWindowRect>> {
         // A mouse-down is not a reconcile pass, so no snapshot generation is
         // pinned for it. The window writes and Space events that precede a
         // press routinely invalidate the background AX snapshot, and a read in
@@ -162,7 +162,7 @@ where
             .filter(|window| window.layer == WindowLayer::Normal)
             .filter_map(|window| {
                 let logical = self.resolve_surface_unowned(window.id);
-                Some(slat_domain::SlotDragWindowRect {
+                Some(slat_platform_api::legacy::SlotDragWindowRect {
                     window_id: logical,
                     rect: window.cg_bounds?,
                 })
@@ -178,7 +178,7 @@ where
             if let Some(rect) = memory.interaction_rect(*window_id) {
                 windows.insert(
                     0,
-                    slat_domain::SlotDragWindowRect {
+                    slat_platform_api::legacy::SlotDragWindowRect {
                         window_id: *window_id,
                         rect,
                     },
@@ -189,7 +189,7 @@ where
             let mut fields = std::collections::BTreeMap::new();
             fields.insert("windows".into(), windows.len().to_string());
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "pointer slot drag inventory",
                 fields,
                 std::collections::BTreeMap::new(),
@@ -197,7 +197,10 @@ where
         }
         Some(windows)
     }
-    pub(in crate::engine_host) fn update_pointer_drag(&mut self, point: slat_domain::Point) {
+    pub(in crate::engine_host) fn update_pointer_drag(
+        &mut self,
+        point: slat_platform_api::legacy::Point,
+    ) {
         if self.update_standin_control_drag(point) {
             self.refresh_pointer_cursor_at(point);
             return;
@@ -254,7 +257,7 @@ where
     }
     pub(in crate::engine_host) fn end_pointer_interaction(
         &mut self,
-        point: slat_domain::Point,
+        point: slat_platform_api::legacy::Point,
         now: Instant,
     ) {
         if self.finish_standin_control_press_at(point, now) {
@@ -273,7 +276,7 @@ where
                 );
                 fields.insert("point".into(), format!("{:.1},{:.1}", point.x, point.y));
                 self.diagnostics.report(DiagnosticEvent::new(
-                    slat_domain::DiagnosticLevel::Notice,
+                    slat_platform_api::legacy::DiagnosticLevel::Notice,
                     "pointer slot drag release",
                     fields,
                     std::collections::BTreeMap::new(),
@@ -304,7 +307,10 @@ where
         }
     }
 
-    pub(in crate::engine_host) fn refresh_pointer_cursor_at(&mut self, point: slat_domain::Point) {
+    pub(in crate::engine_host) fn refresh_pointer_cursor_at(
+        &mut self,
+        point: slat_platform_api::legacy::Point,
+    ) {
         let cursor = if self.standins.controls_pressed() {
             PointerCursor::Arrow
         } else if self.slot_drag.is_some() {
@@ -323,7 +329,7 @@ where
 
     pub(in crate::engine_host) fn current_split_handle_placements(
         &self,
-    ) -> Vec<slat_domain::SplitHandlePlacement> {
+    ) -> Vec<slat_platform_api::legacy::SplitHandlePlacement> {
         let Some(display) = self.target_display() else {
             return Vec::new();
         };
@@ -332,8 +338,8 @@ where
 
     pub(in crate::engine_host) fn split_handle_placements_for(
         &self,
-        display: &slat_domain::DisplayInfo,
-    ) -> Vec<slat_domain::SplitHandlePlacement> {
+        display: &slat_platform_api::legacy::DisplayInfo,
+    ) -> Vec<slat_platform_api::legacy::SplitHandlePlacement> {
         let Some(view) = self.spaces.current_view() else {
             return Vec::new();
         };
@@ -343,7 +349,7 @@ where
 
     pub(crate) fn current_slot_drag_handle_placement(
         &self,
-    ) -> Option<slat_domain::SlotDragHandlePlacement> {
+    ) -> Option<slat_platform_api::legacy::SlotDragHandlePlacement> {
         let display = self.target_display()?;
         self.current_slot_drag_handle_placement_on(&display)
     }
@@ -352,8 +358,8 @@ where
     /// caller already read, so one tick shares its single display query.
     pub(in crate::engine_host) fn current_slot_drag_handle_placement_on(
         &self,
-        display: &slat_domain::DisplayInfo,
-    ) -> Option<slat_domain::SlotDragHandlePlacement> {
+        display: &slat_platform_api::legacy::DisplayInfo,
+    ) -> Option<slat_platform_api::legacy::SlotDragHandlePlacement> {
         let space = self.spaces.current_space()?;
         let view = self.spaces.current_view()?;
         let tree = view.spine_tree();

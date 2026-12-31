@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Slide one scripted window off its solved frame, so a layout pass that sees
 /// it would have a changed rect to animate. The drift stays inside the display
@@ -29,7 +29,7 @@ pub(crate) fn drift_scripted_window(
 /// spine tree's per-window frames after the command mutated the Known Space.
 pub(crate) fn current_layout_targets(
     host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
-) -> BTreeMap<slat_domain::LogicalWindowId, Rect> {
+) -> BTreeMap<slat_platform_api::legacy::LogicalWindowId, Rect> {
     let display = host.target_display().unwrap().visible_frame;
     let layouts = current_view(&host.spaces)
         .spine_tree()
@@ -70,7 +70,7 @@ pub(crate) enum WorldFocus {
 pub(crate) struct KnownSpaceWorld {
     /// The Known Space to create and activate; `None` keeps the current one.
     pub(crate) space: Option<SpaceId>,
-    pub(crate) tree: Option<slat_domain::ContainerNode>,
+    pub(crate) tree: Option<slat_platform_api::legacy::ContainerNode>,
     /// Focus moves applied in order after the Tree is installed. Each one is a
     /// user focus move, so the Tree's MRU order ends up as the sequence says.
     pub(crate) focus: Vec<WorldFocus>,
@@ -97,7 +97,7 @@ impl KnownSpaceWorld {
         }
     }
 
-    pub(crate) fn tiled(mut self, tree: slat_domain::ContainerNode) -> Self {
+    pub(crate) fn tiled(mut self, tree: slat_platform_api::legacy::ContainerNode) -> Self {
         self.tree = Some(tree);
         self
     }
@@ -163,13 +163,13 @@ pub(crate) fn current_view(spaces: &KnownSpaces) -> KnownSpaceView<'_> {
 
 pub(crate) fn current_split_handles(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
-) -> Vec<slat_domain::SplitHandlePlacement> {
+) -> Vec<slat_platform_api::legacy::SplitHandlePlacement> {
     let display = host
         .target_display()
         .expect("the fixture has a target display");
     let view = current_view(&host.spaces);
     let tree = view.spine_tree();
-    slat_domain::split_handle_placements(&tree, display.visible_frame)
+    slat_platform_api::legacy::split_handle_placements(&tree, display.visible_frame)
 }
 
 /// Two displays side by side, each showing its own Space. Displays and Spaces
@@ -247,11 +247,11 @@ pub(crate) fn host_with_a_window_parked_on_the_secondary_display() -> (
 pub(crate) fn layout_truth_snapshot(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
 ) -> (
-    Vec<slat_domain::LogicalWindowId>,
+    Vec<slat_platform_api::legacy::LogicalWindowId>,
     Vec<f64>,
     FocusOwner,
-    Vec<slat_domain::LogicalWindowId>,
-    Vec<slat_domain::LogicalWindowId>,
+    Vec<slat_platform_api::legacy::LogicalWindowId>,
+    Vec<slat_platform_api::legacy::LogicalWindowId>,
 ) {
     let view = current_view(&host.spaces);
     (
@@ -265,13 +265,19 @@ pub(crate) fn layout_truth_snapshot(
 
 /// The two-leaf world every Drag to Swap scenario starts from: windows 1 and 2
 /// side by side under one horizontal split.
-pub(crate) fn drag_tree() -> slat_domain::ContainerNode {
-    slat_domain::ContainerNode::split(
-        slat_domain::NodeId(3),
+pub(crate) fn drag_tree() -> slat_platform_api::legacy::ContainerNode {
+    slat_platform_api::legacy::ContainerNode::split(
+        slat_platform_api::legacy::NodeId(3),
         SplitOrientation::Horizontal,
         vec![
-            slat_domain::ContainerNode::leaf(slat_domain::NodeId(1), LogicalWindowId(1)),
-            slat_domain::ContainerNode::leaf(slat_domain::NodeId(2), LogicalWindowId(2)),
+            slat_platform_api::legacy::ContainerNode::leaf(
+                slat_platform_api::legacy::NodeId(1),
+                LogicalWindowId(1),
+            ),
+            slat_platform_api::legacy::ContainerNode::leaf(
+                slat_platform_api::legacy::NodeId(2),
+                LogicalWindowId(2),
+            ),
         ],
         Some(vec![0.5, 0.5]),
     )
@@ -283,7 +289,7 @@ pub(crate) fn scripted_first_handle_point(
 ) -> Point {
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("the scripted Space exposes a split handle");
@@ -347,7 +353,7 @@ pub(crate) fn record_frames(world: &Rc<RefCell<TestWorld>>, live: &LiveWindow) {
 pub(crate) fn latest_placements(
     placements: &RecordedPlacements,
     space: SpaceId,
-) -> Vec<slat_domain::SplitHandlePlacement> {
+) -> Vec<slat_platform_api::legacy::SplitHandlePlacement> {
     placements
         .borrow()
         .iter()
@@ -357,7 +363,7 @@ pub(crate) fn latest_placements(
         .unwrap_or_default()
 }
 
-pub(crate) fn handle_center(placement: &slat_domain::SplitHandlePlacement) -> Point {
+pub(crate) fn handle_center(placement: &slat_platform_api::legacy::SplitHandlePlacement) -> Point {
     Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
@@ -365,7 +371,7 @@ pub(crate) fn handle_center(placement: &slat_domain::SplitHandlePlacement) -> Po
 }
 
 pub(crate) fn frame_contains_point(frame: Rect, point: Point) -> bool {
-    slat_domain::contains_point(frame, point)
+    slat_platform_api::legacy::contains_point(frame, point)
 }
 
 /// Insert one newly appeared window into the fake world: live facts, Space

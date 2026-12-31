@@ -6,7 +6,7 @@
 //! chain order intact, and aligns the new surface to the existing slot target.
 
 use super::*;
-use slat_domain::{LogicalWindowId, SurfaceId};
+use slat_platform_api::legacy::{LogicalWindowId, SurfaceId};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -21,7 +21,7 @@ where
     /// window, so the caller must not register a new window or insert a slot.
     pub(super) fn try_rebind_appeared_tab_surface(
         &mut self,
-        read: &slat_domain::LiveWindowRead,
+        read: &slat_platform_api::legacy::LiveWindowRead,
         space: SpaceId,
         display: &DisplayInfo,
         window_id: WindowId,
@@ -63,8 +63,8 @@ where
                     Some(space),
                     display,
                     super::super::layout::LayoutFactSource::Cached { interactive: false },
-                    slat_domain::PassOrigin::Command,
-                    slat_domain::SpaceVisibility::Visible,
+                    slat_platform_api::legacy::PassOrigin::Command,
+                    slat_platform_api::legacy::SpaceVisibility::Visible,
                     &BTreeSet::new(),
                 );
             }

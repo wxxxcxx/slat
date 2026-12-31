@@ -123,7 +123,50 @@ impl FrameAnimationSpec {
     }
 }
 
-pub use slat_engine::{ease_out_cubic, interpolate_frame};
+pub fn ease_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+pub fn ease_standin_flight(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t == 0.0 || t == 1.0 {
+        return t;
+    }
+    let [x1, y1, x2, y2] = [0.33, 1.0, 0.68, 1.0];
+    let mut low = 0.0;
+    let mut high = 1.0;
+    for _ in 0..60 {
+        let mid = (low + high) / 2.0;
+        let bezier = |u: f64, p1: f64, p2: f64| {
+            let inv = 1.0 - u;
+            3.0 * inv * inv * u * p1 + 3.0 * inv * u * u * p2 + u * u * u
+        };
+        if bezier(mid, x1, x2) < t {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let inv = 1.0 - (low + high) / 2.0;
+    let u = (low + high) / 2.0;
+    3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+}
+
+pub fn interpolate_frame(from: Rect, to: Rect, t: f64) -> Rect {
+    let t = t.clamp(0.0, 1.0);
+    Rect::new(
+        from.origin.x + (to.origin.x - from.origin.x) * t,
+        from.origin.y + (to.origin.y - from.origin.y) * t,
+        from.size.width + (to.size.width - from.size.width) * t,
+        from.size.height + (to.size.height - from.size.height) * t,
+    )
+}
+
+pub fn interpolate_opacity(from: f64, to: f64, t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    (from + (to - from) * t).clamp(0.0, 1.0)
+}
 
 /// The axes one in-flight frame write has to send, `None` when the frame did
 /// not move past the per-axis tolerances and owes no write at all.

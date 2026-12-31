@@ -6,8 +6,9 @@ use super::{
 use crate::standin_host::{
     ParkingSuppressionOwner, SnapshotRuntime, StandInHost, StandInHostPorts,
 };
-use slat_domain::SystemEvent;
-use slat_domain::{
+use slat_engine::{ManualReconcileOutcome, ReconcileGate};
+use slat_platform_api::legacy::SystemEvent;
+use slat_platform_api::legacy::{
     BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
     ContainerSwapRejection, CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget,
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
@@ -26,7 +27,6 @@ use slat_domain::{
     WindowRule, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
     WindowWriteError, WindowWriting, WriteIntent, WriteKind, frame_is_visible, is_offscreen,
 };
-use slat_engine::{ManualReconcileOutcome, ReconcileGate};
 use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use slat_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,

@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::WindowId;
+use slat_platform_api::legacy::WindowId;
 
 fn surface(id: u32) -> SurfaceId {
     WindowId(id)

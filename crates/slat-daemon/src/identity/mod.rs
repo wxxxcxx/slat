@@ -11,8 +11,8 @@ pub(crate) use handover::{SpaceHandover, SpaceHandoverTracker};
 #[cfg(test)]
 mod handover_tests;
 
-use slat_domain::{LogicalWindowId, ProcessId, SurfaceId};
 use slat_platform_api::PlatformWindow;
+use slat_platform_api::legacy::{LogicalWindowId, ProcessId, SurfaceId};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -119,10 +119,11 @@ impl WindowIdentityRegistry {
     /// The surface behind a platform handle, if any.
     #[cfg(test)]
     pub(crate) fn surface_for_platform_window(&self, handle: PlatformWindow) -> Option<SurfaceId> {
-        self.surface_by_platform
-            .get(&handle)
-            .copied()
-            .or_else(|| u32::try_from(handle.raw()).ok().map(slat_domain::WindowId))
+        self.surface_by_platform.get(&handle).copied().or_else(|| {
+            u32::try_from(handle.raw())
+                .ok()
+                .map(slat_platform_api::legacy::WindowId)
+        })
     }
 
     /// Test fixture registry seeding: existing engine tests construct their

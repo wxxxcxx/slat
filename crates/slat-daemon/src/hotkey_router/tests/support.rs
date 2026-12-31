@@ -1,8 +1,8 @@
 use super::super::request_for_binding;
-use slat_domain::{HotkeyCommand, KeyBindingTable, KeyChord};
+use slat_platform_api::legacy::{HotkeyCommand, KeyBindingTable, KeyChord};
 use std::collections::HashMap;
 
-pub(super) fn binding(source: &str) -> slat_domain::KeyBinding {
+pub(super) fn binding(source: &str) -> slat_platform_api::legacy::KeyBinding {
     let bindings = slat_config::parse_bindings(source).unwrap();
     KeyBindingTable::new(bindings)
         .bindings()
@@ -13,7 +13,7 @@ pub(super) fn binding(source: &str) -> slat_domain::KeyBinding {
 
 pub(super) fn make_request(command: HotkeyCommand) -> slat_ipc::RPCRequest {
     request_for_binding(
-        slat_domain::KeyBinding {
+        slat_platform_api::legacy::KeyBinding {
             chord: KeyChord::parse("ctrl+alt+grave").unwrap(),
             command,
         },

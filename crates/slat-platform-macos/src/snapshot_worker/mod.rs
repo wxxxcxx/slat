@@ -14,7 +14,7 @@ use types::RefreshTarget;
 pub(crate) use types::{ResizeCompletion, SnapshotWorkerEvent};
 pub use worker::ThreadedSnapshotWorker;
 
-use crate::legacy::WindowId;
+use slat_platform_api::legacy::WindowId;
 use slat_platform_api::{
     ResizeCompletion as ApiResizeCompletion, SnapshotRuntime, SnapshotTarget,
     SnapshotWorkerEvent as ApiEvent,
@@ -23,9 +23,9 @@ use std::time::Instant;
 
 impl<D, C, G> SnapshotRuntime for ThreadedSnapshotWorker<D, C, G>
 where
-    D: crate::legacy::WindowReading + Clone + Send + 'static,
-    C: crate::legacy::Capture + Clone + Send + 'static,
-    G: crate::legacy::DiagnosticsReporting + Clone + Send + 'static,
+    D: slat_platform_api::legacy::WindowReading + Clone + Send + 'static,
+    C: slat_platform_api::legacy::Capture + Clone + Send + 'static,
+    G: slat_platform_api::legacy::DiagnosticsReporting + Clone + Send + 'static,
 {
     fn start(&mut self) {
         ThreadedSnapshotWorker::start(self);

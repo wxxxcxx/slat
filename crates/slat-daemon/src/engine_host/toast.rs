@@ -32,7 +32,7 @@
 
 use super::toast_api::{api_toast_spec, api_toast_text};
 use super::*;
-use slat_domain::{ToastPresentationSpec, ToastText, WindowClass};
+use slat_platform_api::legacy::{ToastPresentationSpec, ToastText, WindowClass};
 
 /// The daemon's Space-Toast state: the last Space the engine presented.
 ///
@@ -170,7 +170,8 @@ where
         if !self.facts.effective_tiling_enabled() {
             return;
         }
-        let Some((ordinal, total)) = slat_domain::space_strip_ordinal(display, space) else {
+        let Some((ordinal, total)) = slat_platform_api::legacy::space_strip_ordinal(display, space)
+        else {
             return;
         };
         let Some(text) = ToastText::space(ordinal, total) else {
@@ -229,7 +230,7 @@ where
                 return None;
             }
         };
-        slat_domain::owner_display(&displays, space).cloned()
+        slat_platform_api::legacy::owner_display(&displays, space).cloned()
     }
 
     /// The owner display of the current Space, falling back to the active
@@ -421,7 +422,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::SpaceToastEdge;
-    use slat_domain::SpaceId;
+    use slat_platform_api::legacy::SpaceId;
 
     #[test]
     fn the_first_observation_is_not_a_landing() {

@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Rapid repeated swaps inside one animation — keyboard repeat / 连按: every
 /// command executes (engine semantics unchanged, only presentation merges),
@@ -163,13 +163,13 @@ fn same_key_mid_flight_chains_zero_steps_from_the_in_flight_target() {
     settle_frame_animations(&mut host);
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Superseded
     );
     world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Switched;
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched,
         "the follow-up dispatch confirms the in-flight landing"
     );

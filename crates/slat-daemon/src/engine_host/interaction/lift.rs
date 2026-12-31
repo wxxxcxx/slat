@@ -24,7 +24,7 @@
 
 use super::*;
 use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
-use slat_domain::{
+use slat_platform_api::legacy::{
     Point, Rect, SlotDragLiftSpec, StandInMode, WriteIntent, calculate_offscreen_rect,
     cover_transition,
 };
@@ -161,7 +161,7 @@ where
         &mut self,
         window_id: LogicalWindowId,
         slot_rect: Rect,
-        display: &slat_domain::DisplayInfo,
+        display: &slat_platform_api::legacy::DisplayInfo,
     ) {
         let Some(surface) = self.active_surface(window_id) else {
             return;
@@ -275,8 +275,8 @@ where
                         super::super::layout::LayoutFactSource::Cached {
                             interactive: swapped,
                         },
-                        slat_domain::PassOrigin::Command,
-                        slat_domain::SpaceVisibility::Visible,
+                        slat_platform_api::legacy::PassOrigin::Command,
+                        slat_platform_api::legacy::SpaceVisibility::Visible,
                         &BTreeSet::from([source]),
                     );
                 }

@@ -16,7 +16,7 @@ use super::bg_writer::{BackgroundWindowWriter, DeferredBgWindowWriter};
 use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::BackgroundPresentationGate;
-use slat_domain::{
+use slat_platform_api::legacy::{
     LogicalWindowId, OffSpaceWindowFacts, PassFacts, PassOrigin, SpaceId, WindowId, WindowWriting,
     apply_settled_layout_with_transitions,
 };
@@ -80,7 +80,7 @@ where
                     let mut fields = BTreeMap::new();
                     fields.insert("space".into(), space.0.to_string());
                     self.desktop_diagnostics.report(DiagnosticEvent::new(
-                        slat_domain::DiagnosticLevel::Notice,
+                        slat_platform_api::legacy::DiagnosticLevel::Notice,
                         "background Space pre-layout deferred: Space inventory unreadable",
                         fields,
                         BTreeMap::new(),
@@ -129,7 +129,7 @@ where
         };
         let pass_facts = PassFacts {
             origin: PassOrigin::Background,
-            space_visibility: slat_domain::SpaceVisibility::Hidden,
+            space_visibility: slat_platform_api::legacy::SpaceVisibility::Hidden,
             screen_bounds,
             offscreen_corner: config.offscreen_corner,
             standin_fade_out_duration_ms: config.standin_fade_out_duration_ms,
@@ -196,7 +196,7 @@ where
         fields.insert("space".into(), space.0.to_string());
         fields.insert("windows".into(), windows.to_string());
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "background Space pre-layout applied",
             fields,
             BTreeMap::new(),
@@ -215,7 +215,7 @@ where
             fields.insert("requested".into(), format_rect(*target));
             fields.insert("observed".into(), format_rect(*observed));
             self.desktop_diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "background Space pre-layout origin did not settle after bounded retries",
                 fields,
                 BTreeMap::new(),

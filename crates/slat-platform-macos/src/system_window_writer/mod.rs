@@ -1,6 +1,6 @@
 //! AX implementation of the task-oriented WindowWriting port.
 
-use crate::legacy::{
+use slat_platform_api::legacy::{
     Reach, Rect, WindowId, WindowLimits, WindowReading, WindowWriteError, WriteAxes, WriteIntent,
     WriteKind,
 };
@@ -77,7 +77,7 @@ impl SystemWindowWriter {
     /// `window_pid` answers from `CGWindowListCopyWindowInfo(OptionAll)`, a
     /// whole-session enumeration that costs 10-30 ms on the reference host.
     fn place_frame_for_pid(
-        pid: crate::legacy::ProcessId,
+        pid: slat_platform_api::legacy::ProcessId,
         window_id: WindowId,
         frame: Rect,
         clamping: bool,
@@ -112,7 +112,7 @@ impl SystemWindowWriter {
     /// application's own animation suppressed only for park/unpark writes.
     #[allow(clippy::too_many_arguments)]
     fn write_and_verify(
-        pid: crate::legacy::ProcessId,
+        pid: slat_platform_api::legacy::ProcessId,
         window_id: WindowId,
         element: &objc2_application_services::AXUIElement,
         target: Rect,
@@ -228,7 +228,7 @@ const fn needs_size_limits(clamping: bool, axes: WriteAxes) -> bool {
 #[cfg(test)]
 mod tests {
     use super::frame_protocol::test_support::{FrameWrite, record};
-    use crate::legacy::{Rect, WindowWriteError, WriteAxes};
+    use slat_platform_api::legacy::{Rect, WindowWriteError, WriteAxes};
 
     /// Every transition kind issues the same protocol: `Instant` lands on the
     /// `size → position → size` order, not on turning `AXEnhancedUserInterface`

@@ -1,7 +1,24 @@
 use crate::legacy::Rect;
 use crate::legacy::window::WindowLimits;
 
-pub use slat_engine::PassOrigin;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassOrigin {
+    Command,
+    Swap,
+    Reconcile,
+    DisplayReflow,
+    WindowGone,
+    Background,
+}
+
+impl PassOrigin {
+    pub const fn begins_layout_animation(self) -> bool {
+        matches!(
+            self,
+            Self::Command | Self::Swap | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
+        )
+    }
+}
 
 /// Whether the Space being laid out is currently visible on a display.
 ///

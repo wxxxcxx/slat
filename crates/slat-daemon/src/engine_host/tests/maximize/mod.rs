@@ -8,20 +8,24 @@ mod parking_new_windows;
 mod tween_exemptions;
 
 fn maximize_rect(
-    config: &slat_domain::LayoutConfig,
-    display: slat_domain::Rect,
-) -> slat_domain::Rect {
-    slat_domain::maximize_target_rect(display, config.space_padding, config.container_padding)
-}
-
-fn border_rect(
-    config: &slat_domain::LayoutConfig,
-    display: slat_domain::Rect,
-) -> slat_domain::Rect {
-    slat_domain::maximized_border_rect(
+    config: &slat_platform_api::legacy::LayoutConfig,
+    display: slat_platform_api::legacy::Rect,
+) -> slat_platform_api::legacy::Rect {
+    slat_platform_api::legacy::maximize_target_rect(
         display,
         config.space_padding,
         config.container_padding,
-        slat_domain::BACKDROP_MAXIMIZED_BORDER_WIDTH,
+    )
+}
+
+fn border_rect(
+    config: &slat_platform_api::legacy::LayoutConfig,
+    display: slat_platform_api::legacy::Rect,
+) -> slat_platform_api::legacy::Rect {
+    slat_platform_api::legacy::maximized_border_rect(
+        display,
+        config.space_padding,
+        config.container_padding,
+        slat_platform_api::legacy::BACKDROP_MAXIMIZED_BORDER_WIDTH,
     )
 }

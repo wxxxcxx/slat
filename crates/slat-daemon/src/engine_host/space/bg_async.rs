@@ -5,7 +5,9 @@ use super::bg_discovery::{BackgroundHydration, BgDiscoveryItem};
 use super::bg_settle::origin_off;
 use super::bg_worker::{BgHydrateRequest, BgLayoutWriteRequest, BgSpaceEvent};
 use super::*;
-use slat_domain::{LogicalWindowId, OffSpaceWindowFacts, ReadError, WindowWriteError};
+use slat_platform_api::legacy::{
+    LogicalWindowId, OffSpaceWindowFacts, ReadError, WindowWriteError,
+};
 use std::collections::BTreeMap;
 
 /// Classification of a Space for background pre-layout.
@@ -38,7 +40,7 @@ pub(in crate::engine_host) fn classify_background_user_desktop_space(
             if info.id != space {
                 continue;
             }
-            if info.kind == slat_domain::SpaceType::UserDesktop {
+            if info.kind == slat_platform_api::legacy::SpaceType::UserDesktop {
                 bounds = Some(display.visible_frame);
             } else {
                 return BackgroundSpaceLookup::Skip;
@@ -95,7 +97,7 @@ where
                         let mut fields = BTreeMap::new();
                         fields.insert("space".into(), space.0.to_string());
                         self.desktop_diagnostics.report(DiagnosticEvent::new(
-                            slat_domain::DiagnosticLevel::Debug,
+                            slat_platform_api::legacy::DiagnosticLevel::Debug,
                             "background Space pre-layout result arrived after Space left background",
                             fields,
                             BTreeMap::new(),
@@ -184,7 +186,7 @@ where
         fields.insert("reason".into(), message.to_string());
         fields.insert("attempt".into(), (item.attempts + 1).to_string());
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "background window off-Space AX element not found",
             fields,
             BTreeMap::new(),
@@ -329,7 +331,7 @@ where
                 fields.insert("window".into(), window.0.to_string());
                 fields.insert("error".into(), error.to_string());
                 self.desktop_diagnostics.report(DiagnosticEvent::new(
-                    slat_domain::DiagnosticLevel::Notice,
+                    slat_platform_api::legacy::DiagnosticLevel::Notice,
                     "background Space pre-layout write failed",
                     fields,
                     BTreeMap::new(),
@@ -381,7 +383,7 @@ where
             fields.insert("reason".into(), reasons.join(","));
             fields.insert("scheduled".into(), scheduled.to_string());
             self.desktop_diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "background Space pre-layout settle retry",
                 fields,
                 BTreeMap::new(),

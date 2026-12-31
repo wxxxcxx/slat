@@ -1,6 +1,6 @@
 use super::super::parse_source;
 use super::support::{parse, toml};
-use slat_domain::{
+use slat_platform_api::legacy::{
     BackdropColor, FocusWrapping, HotkeyCommand, KeyChord, LayoutConfig, LayoutPadding,
     PresentationColor, SpaceStep, SpaceTarget,
 };
@@ -140,15 +140,15 @@ fn bundled_default_has_documented_layout_values_and_default_bindings() {
         ("ctrl+alt+n", HotkeyCommand::CreateSpace),
         (
             "ctrl+alt+backspace",
-            HotkeyCommand::DestroySpace(slat_domain::DestroySpaceTarget::Current),
+            HotkeyCommand::DestroySpace(slat_platform_api::legacy::DestroySpaceTarget::Current),
         ),
         (
             "ctrl+alt+leftbracket",
-            HotkeyCommand::MoveSpace(slat_domain::MoveSpaceTarget::Prev),
+            HotkeyCommand::MoveSpace(slat_platform_api::legacy::MoveSpaceTarget::Prev),
         ),
         (
             "ctrl+alt+rightbracket",
-            HotkeyCommand::MoveSpace(slat_domain::MoveSpaceTarget::Next),
+            HotkeyCommand::MoveSpace(slat_platform_api::legacy::MoveSpaceTarget::Next),
         ),
     ] {
         let binding = config
@@ -232,14 +232,14 @@ fn standin_controls_default_on_and_accept_the_enabled_switch() {
     let default = parse("").unwrap().standin_controls;
     assert_eq!(
         default,
-        slat_domain::StandInControlsConfig { enabled: true }
+        slat_platform_api::legacy::StandInControlsConfig { enabled: true }
     );
     let configured = parse("standinControls = { enabled = false }")
         .unwrap()
         .standin_controls;
     assert_eq!(
         configured,
-        slat_domain::StandInControlsConfig { enabled: false }
+        slat_platform_api::legacy::StandInControlsConfig { enabled: false }
     );
 }
 
@@ -250,7 +250,7 @@ fn legacy_standin_blur_keys_warn_and_still_load() {
         .standin_controls;
     assert_eq!(
         loaded,
-        slat_domain::StandInControlsConfig { enabled: false }
+        slat_platform_api::legacy::StandInControlsConfig { enabled: false }
     );
 
     let object_form = parse("standinControls = { blur = { enabled = true, radius = 10 } }")
@@ -258,7 +258,7 @@ fn legacy_standin_blur_keys_warn_and_still_load() {
         .standin_controls;
     assert_eq!(
         object_form,
-        slat_domain::StandInControlsConfig { enabled: true }
+        slat_platform_api::legacy::StandInControlsConfig { enabled: true }
     );
 }
 

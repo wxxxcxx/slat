@@ -3,7 +3,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::FullscreenOutcome;
+use slat_platform_api::legacy::FullscreenOutcome;
 
 fn focused_host() -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
@@ -209,7 +209,9 @@ fn fullscreen_runs_with_tiling_off_and_stage_manager_pause() {
     );
 
     let (mut host, world, _) = focused_host();
-    host.on_stage_manager_observation(slat_domain::StageManagerObservation::Enabled(true));
+    host.on_stage_manager_observation(slat_platform_api::legacy::StageManagerObservation::Enabled(
+        true,
+    ));
     assert!(!host.facts.effective_tiling_enabled());
     world.borrow_mut().windows[1].is_full_screen = false;
     system_focused(&world, Some(WindowId(2)));
@@ -231,7 +233,7 @@ fn fullscreen_keeps_maximize_and_exits_windows_outside_the_tree() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(
@@ -282,7 +284,7 @@ fn a_stale_live_fact_resolves_fullscreen_state_from_control_state() {
 
 #[test]
 fn fullscreen_hotkeys_are_consumed_for_any_live_focus() {
-    use slat_domain::HotkeyAction;
+    use slat_platform_api::legacy::HotkeyAction;
     let actions = [
         HotkeyAction::EnterFullscreen,
         HotkeyAction::ExitFullscreen,
@@ -320,7 +322,9 @@ fn fullscreen_hotkeys_are_consumed_for_any_live_focus() {
     }
 
     let (mut host, world, _) = focused_host();
-    host.on_stage_manager_observation(slat_domain::StageManagerObservation::Enabled(true));
+    host.on_stage_manager_observation(slat_platform_api::legacy::StageManagerObservation::Enabled(
+        true,
+    ));
     system_focused(&world, Some(WindowId(1)));
     for action in actions {
         assert!(

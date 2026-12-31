@@ -46,7 +46,7 @@ where
 
     pub(in crate::engine_host) fn restore_follow_source(
         &mut self,
-        source_space: slat_domain::SpaceId,
+        source_space: slat_platform_api::legacy::SpaceId,
         source_display: &DisplayInfo,
     ) {
         // Chain from any unconfirmed in-flight transition, exactly like the
@@ -84,7 +84,7 @@ where
 
     fn active_window_in_container(
         &self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         container_id: ContainerId,
     ) -> Option<WindowId> {
         match container_id {
@@ -136,7 +136,7 @@ where
     /// current tree and the handles at something the user cannot see.
     pub(in crate::engine_host) fn adopt_focus_space(
         &mut self,
-        visible_space_ids: &BTreeSet<slat_domain::SpaceId>,
+        visible_space_ids: &BTreeSet<slat_platform_api::legacy::SpaceId>,
     ) {
         let Some(window_id) = self.focus_event() else {
             return;
@@ -155,7 +155,7 @@ where
     /// switch the current Known Space when it differs.
     pub(in crate::engine_host) fn point_engine_at_focused_space(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         window_id: LogicalWindowId,
         source: &'static str,
     ) {
@@ -192,7 +192,10 @@ where
     /// [`FOCUS_READ_RETRY_LIMIT`] scheduled retries, each waiting for a fresh
     /// snapshot generation through the engine loop's existing gate, so this is
     /// not a timer and cannot spin on a dead read.
-    pub(in crate::engine_host) fn retry_unreadable_focus(&mut self, error: slat_domain::ReadError) {
+    pub(in crate::engine_host) fn retry_unreadable_focus(
+        &mut self,
+        error: slat_platform_api::legacy::ReadError,
+    ) {
         let outcome = self.focus_guard.note_focus_fact_unreadable(&error);
         if let Some(reason) = outcome.report {
             self.report_error(FOCUS_UNREADABLE_MESSAGE, reason);
@@ -205,7 +208,7 @@ where
 
     pub(in crate::engine_host) fn try_activate_focused_container(
         &self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         failure_message: &str,
     ) -> Result<bool, ()> {
         let Some(window_id) = self
@@ -235,7 +238,7 @@ where
 
     pub(in crate::engine_host) fn activate_restored_windows(
         &self,
-        reconciled: Vec<slat_domain::LiveWindowReconcileOutcome>,
+        reconciled: Vec<slat_platform_api::legacy::LiveWindowReconcileOutcome>,
     ) {
         for outcome in reconciled {
             if outcome.restored_slot.is_some()
@@ -307,7 +310,7 @@ where
             // runs, so it is the one unmanaged focus a command may act on.
             let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
                 && self.spaces.rule_class_override(logical)
-                    == Some(slat_domain::WindowClass::Ignored);
+                    == Some(slat_platform_api::legacy::WindowClass::Ignored);
             if adopts_ignored || matches!(command, EngineCommand::Focus { .. }) {
                 self.focus_guard.note_command_focus_read();
                 return Some(FocusOwner::None);

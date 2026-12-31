@@ -11,11 +11,11 @@ use crate::accessibility::remote::{
     probe_cached_remote, remote_token, scan_remote_candidates,
 };
 use crate::accessibility::window::{FocusSource, first_matching_candidate, focus_sources};
-use crate::legacy::{
+use objc2_application_services::AXError;
+use slat_platform_api::legacy::{
     ControlAvailability, ProcessId, ReadError, StandInControlCapabilities, WindowId,
     WindowWriteError,
 };
-use objc2_application_services::AXError;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 

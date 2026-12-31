@@ -1,7 +1,7 @@
 //! Directional focus-display neighbours, failure fallbacks and Space invariants.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn focus_display_activates_a_window_on_the_directional_neighbour() {
@@ -40,22 +40,30 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
     world.borrow_mut().displays = vec![left_display.clone(), right_display.clone()];
     host.start();
 
-    let outcome =
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right));
+    let outcome = host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+        FocusDirection::Right,
+    ));
 
-    assert_eq!(outcome, slat_domain::DisplayFocusOutcome::Focused);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::DisplayFocusOutcome::Focused
+    );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     system_focused(&world, Some(WindowId(2)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Id(DisplayId("left".into()))),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Id(DisplayId(
+            "left".into()
+        ))),
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Id(DisplayId("right".into()))),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Id(DisplayId(
+            "right".into()
+        ))),
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
@@ -78,7 +86,9 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
     let displays = world.borrow().displays.clone();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::NoNeighbour
     );
     assert_eq!(host.spaces.current_space(), current_space);
@@ -98,7 +108,9 @@ fn focus_display_same_display_noop_does_not_store_focus_display() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Id(DisplayId("test".into()))),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Id(DisplayId(
+            "test".into()
+        ))),
         DisplayFocusOutcome::Noop
     );
     assert_eq!(host.focus_guard.focus_display_id, None);
@@ -176,9 +188,9 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
         let activated = world.borrow().activated.clone();
 
         assert_eq!(
-            host.focus_display_target(
-                slat_domain::DisplayTarget::Direction(FocusDirection::Right,)
-            ),
+            host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+                FocusDirection::Right,
+            )),
             DisplayFocusOutcome::Failed
         );
         assert_eq!(host.spaces.current_space(), current_space);
@@ -255,8 +267,10 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
-        slat_domain::DisplayFocusOutcome::Focused
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        slat_platform_api::legacy::DisplayFocusOutcome::Focused
     );
     assert_eq!(host.focus_owner(), FocusOwner::Floating(LogicalWindowId(9)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(9)));
@@ -302,12 +316,18 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::in_space(SpaceId(8))
-            .tiled(slat_domain::ContainerNode::split(
-                slat_domain::NodeId(500),
-                slat_domain::SplitOrientation::Horizontal,
+            .tiled(slat_platform_api::legacy::ContainerNode::split(
+                slat_platform_api::legacy::NodeId(500),
+                slat_platform_api::legacy::SplitOrientation::Horizontal,
                 vec![
-                    slat_domain::ContainerNode::leaf(slat_domain::NodeId(501), LogicalWindowId(1)),
-                    slat_domain::ContainerNode::leaf(slat_domain::NodeId(502), LogicalWindowId(2)),
+                    slat_platform_api::legacy::ContainerNode::leaf(
+                        slat_platform_api::legacy::NodeId(501),
+                        LogicalWindowId(1),
+                    ),
+                    slat_platform_api::legacy::ContainerNode::leaf(
+                        slat_platform_api::legacy::NodeId(502),
+                        LogicalWindowId(2),
+                    ),
                 ],
                 Some(vec![0.5, 0.5]),
             ))
@@ -319,7 +339,9 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     assert_eq!(world.borrow().activated, vec![WindowId(1)]);
@@ -329,7 +351,7 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
         host.spaces
             .tree_for_space(SpaceId(8))
             .unwrap()
-            .find_node(slat_domain::NodeId(500))
+            .find_node(slat_platform_api::legacy::NodeId(500))
             .is_none()
     );
     assert!(
@@ -389,12 +411,18 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::in_space(SpaceId(8))
-            .tiled(slat_domain::ContainerNode::split(
-                slat_domain::NodeId(500),
-                slat_domain::SplitOrientation::Horizontal,
+            .tiled(slat_platform_api::legacy::ContainerNode::split(
+                slat_platform_api::legacy::NodeId(500),
+                slat_platform_api::legacy::SplitOrientation::Horizontal,
                 vec![
-                    slat_domain::ContainerNode::leaf(slat_domain::NodeId(501), LogicalWindowId(1)),
-                    slat_domain::ContainerNode::leaf(slat_domain::NodeId(502), LogicalWindowId(2)),
+                    slat_platform_api::legacy::ContainerNode::leaf(
+                        slat_platform_api::legacy::NodeId(501),
+                        LogicalWindowId(1),
+                    ),
+                    slat_platform_api::legacy::ContainerNode::leaf(
+                        slat_platform_api::legacy::NodeId(502),
+                        LogicalWindowId(2),
+                    ),
                 ],
                 Some(vec![0.5, 0.5]),
             ))
@@ -405,8 +433,10 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
-        slat_domain::DisplayFocusOutcome::Focused
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        slat_platform_api::legacy::DisplayFocusOutcome::Focused
     );
     assert_eq!(
         host.focused_window_id(),
@@ -450,9 +480,9 @@ fn focus_display_never_switches_any_display_space() {
     world.borrow_mut().activated.clear();
 
     let targets = [
-        slat_domain::DisplayTarget::Direction(FocusDirection::Right),
-        slat_domain::DisplayTarget::Id(DisplayId("left".into())),
-        slat_domain::DisplayTarget::Id(DisplayId("right".into())),
+        slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
+        slat_platform_api::legacy::DisplayTarget::Id(DisplayId("left".into())),
+        slat_platform_api::legacy::DisplayTarget::Id(DisplayId("right".into())),
     ];
     for target in targets {
         let before = world
@@ -530,7 +560,9 @@ fn a_pointer_only_display_focus_survives_an_unreadable_focus_fact() {
     world.borrow_mut().fail_focused_now = true;
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
 }

@@ -48,7 +48,7 @@ where
         // centre and leave both displays' visible Spaces and the engine's
         // current Space untouched, so directional navigation cannot land in a
         // Space Slat does not take over.
-        if slat_domain::current_space_is_fullscreen(&target_display) {
+        if slat_platform_api::legacy::current_space_is_fullscreen(&target_display) {
             if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
                 return outcome;
             }
@@ -134,7 +134,10 @@ where
         // is what this step presents; the engine records no focus and the
         // `FocusChanged` the activation produces carries the fact later.
         self.focus_guard.focus_display_id = Some(target_display.id.clone());
-        self.apply_layout_for(&target_display, slat_domain::PassOrigin::Background);
+        self.apply_layout_for(
+            &target_display,
+            slat_platform_api::legacy::PassOrigin::Background,
+        );
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
@@ -154,7 +157,7 @@ where
         &mut self,
         display: &DisplayInfo,
     ) -> Result<(), DisplayFocusOutcome> {
-        let center = slat_domain::Point::new(
+        let center = slat_platform_api::legacy::Point::new(
             display.visible_frame.origin.x + display.visible_frame.size.width / 2.0,
             display.visible_frame.origin.y + display.visible_frame.size.height / 2.0,
         );
@@ -190,9 +193,9 @@ where
             .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten());
         // One chain, in the spec §3.5 order: the focused window's live Space,
         // the last focus display, the system active display, the inventory
-        // head. `slat_domain::focus_display` owns it so display focus, Space
+        // head. `slat_platform_api::legacy::focus_display` owns it so display focus, Space
         // index/step resolution and window rules all agree on the answer.
-        slat_domain::focus_display(
+        slat_platform_api::legacy::focus_display(
             displays,
             focused_spaces.as_deref(),
             self.focus_guard.focus_display_id.as_ref(),
@@ -202,9 +205,9 @@ where
 
     fn adopt_focus_display_candidates(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         display: &DisplayInfo,
-        candidates: &[slat_domain::LiveWindow],
+        candidates: &[slat_platform_api::legacy::LiveWindow],
     ) {
         self.apply_window_rules(display);
         let logical_candidates = candidates
@@ -229,8 +232,8 @@ where
     fn focus_display_candidates(
         &self,
         display: &DisplayInfo,
-        space: slat_domain::SpaceId,
-    ) -> Result<Vec<slat_domain::LiveWindow>, String> {
+        space: slat_platform_api::legacy::SpaceId,
+    ) -> Result<Vec<slat_platform_api::legacy::LiveWindow>, String> {
         self.display_live_windows(display, Some(space), true)
     }
 
@@ -252,7 +255,7 @@ where
     ) -> Option<DisplayInfo> {
         let current_space = self.spaces.current_space();
         let target = current_space
-            .and_then(|space| slat_domain::owner_display(displays, space))
+            .and_then(|space| slat_platform_api::legacy::owner_display(displays, space))
             .or_else(|| displays.iter().find(|display| display.is_active))
             .or_else(|| displays.first())
             .cloned();

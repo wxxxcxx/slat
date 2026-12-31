@@ -6,17 +6,17 @@ use super::probe::DisplayMoveTarget;
 use super::tiled::{display_move_parameters, verify_tiled_window_chain};
 use crate::*;
 
-fn display(id: &str, x: f64, y: f64) -> slat_domain::DisplayInfo {
-    slat_domain::DisplayInfo {
-        id: slat_domain::DisplayId(id.into()),
+fn display(id: &str, x: f64, y: f64) -> slat_platform_api::legacy::DisplayInfo {
+    slat_platform_api::legacy::DisplayInfo {
+        id: slat_platform_api::legacy::DisplayId(id.into()),
         frame: Rect::new(x, y, 1000.0, 800.0),
         visible_frame: Rect::new(x, y + 25.0, 1000.0, 750.0),
         menu_bar_height: 25.0,
-        spaces: Some(vec![slat_domain::SpaceInfo {
-            id: slat_domain::SpaceId(1),
-            kind: slat_domain::SpaceType::UserDesktop,
+        spaces: Some(vec![slat_platform_api::legacy::SpaceInfo {
+            id: slat_platform_api::legacy::SpaceId(1),
+            kind: slat_platform_api::legacy::SpaceType::UserDesktop,
         }]),
-        current_space: Some(slat_domain::SpaceId(1)),
+        current_space: Some(slat_platform_api::legacy::SpaceId(1)),
         name: id.into(),
         is_active: id == "source",
     }
@@ -46,7 +46,7 @@ fn display_move_parameters_preserve_direction_and_exact_display_id() {
         display_move_parameters(DisplayMoveTarget::Direction(FocusDirection::Right), true),
         serde_json::json!({"direction": "right", "follow": "true"})
     );
-    let display_id = slat_domain::DisplayId("exact-target".into());
+    let display_id = slat_platform_api::legacy::DisplayId("exact-target".into());
     assert_eq!(
         display_move_parameters(DisplayMoveTarget::Id(&display_id), false),
         serde_json::json!({"displayId": "exact-target", "follow": "false"})
@@ -64,16 +64,16 @@ fn display_move_directions_follow_the_actual_display_rectangles() {
     assert_eq!(
         display_move_directions(
             &displays,
-            &slat_domain::DisplayId("source".into()),
-            &slat_domain::DisplayId("above".into()),
+            &slat_platform_api::legacy::DisplayId("source".into()),
+            &slat_platform_api::legacy::DisplayId("above".into()),
         ),
         Some((FocusDirection::Up, FocusDirection::Down))
     );
     assert_eq!(
         display_move_directions(
             &displays,
-            &slat_domain::DisplayId("source".into()),
-            &slat_domain::DisplayId("right".into()),
+            &slat_platform_api::legacy::DisplayId("source".into()),
+            &slat_platform_api::legacy::DisplayId("right".into()),
         ),
         Some((FocusDirection::Right, FocusDirection::Left))
     );
@@ -100,7 +100,7 @@ fn tiled_chain_assertions_require_both_helpers_and_a_focused_leaf() {
     assert!(
         verify_tiled_window_chain(
             &tree,
-            slat_domain::SpaceId(7),
+            slat_platform_api::legacy::SpaceId(7),
             &[WindowId(42), WindowId(43)],
             WindowId(42),
             "test chain",
@@ -110,7 +110,7 @@ fn tiled_chain_assertions_require_both_helpers_and_a_focused_leaf() {
     assert!(
         verify_tiled_window_chain(
             &tree,
-            slat_domain::SpaceId(7),
+            slat_platform_api::legacy::SpaceId(7),
             &[WindowId(42), WindowId(44)],
             WindowId(42),
             "test chain",
@@ -120,7 +120,7 @@ fn tiled_chain_assertions_require_both_helpers_and_a_focused_leaf() {
     assert!(
         verify_tiled_window_chain(
             &tree,
-            slat_domain::SpaceId(7),
+            slat_platform_api::legacy::SpaceId(7),
             &[WindowId(42), WindowId(43)],
             WindowId(43),
             "test chain",

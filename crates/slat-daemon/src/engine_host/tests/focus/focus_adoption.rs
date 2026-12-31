@@ -88,8 +88,8 @@ fn system_activation_points_the_engine_at_the_live_focused_space_without_recordi
     assert!(
         last.as_ref()
             .is_some_and(|surfaces| surfaces.iter().all(|surface| {
-                surface.key == slat_domain::BackdropSurfaceKey::Focused
-                    && surface.state == slat_domain::BackdropState::Focused
+                surface.key == slat_platform_api::legacy::BackdropSurfaceKey::Focused
+                    && surface.state == slat_platform_api::legacy::BackdropState::Focused
             })),
         "the full-state tick derives only the focused band from the unchanged focus trace: adoption never wrote it"
     );
@@ -130,7 +130,7 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
             .and_then(|entry| entry.as_ref())
             .is_some_and(|surfaces| surfaces
                 .iter()
-                .any(|surface| surface.state == slat_domain::BackdropState::Focused)),
+                .any(|surface| surface.state == slat_platform_api::legacy::BackdropState::Focused)),
         "the backdrop pass runs before any reconcile and carries the focused border"
     );
 }

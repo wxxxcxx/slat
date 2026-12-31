@@ -9,10 +9,10 @@ use crate::*;
 
 fn run_scenario(
     desktop: &SystemDesktop,
-    display: &slat_domain::DisplayInfo,
-    source: slat_domain::SpaceId,
-    order: &[slat_domain::SpaceId],
-    user_spaces: &[slat_domain::SpaceId],
+    display: &slat_platform_api::legacy::DisplayInfo,
+    source: slat_platform_api::legacy::SpaceId,
+    order: &[slat_platform_api::legacy::SpaceId],
+    user_spaces: &[slat_platform_api::legacy::SpaceId],
     scenario: Scenario,
     root: &Path,
 ) -> Result<serde_json::Value, ProbeFailure> {
@@ -265,9 +265,9 @@ fn run_scenario(
 
 pub(crate) fn probe_space_animation_modes(
     desktop: &SystemDesktop,
-    display: &slat_domain::DisplayInfo,
-    source: slat_domain::SpaceId,
-    order: &[slat_domain::SpaceId],
+    display: &slat_platform_api::legacy::DisplayInfo,
+    source: slat_platform_api::legacy::SpaceId,
+    order: &[slat_platform_api::legacy::SpaceId],
     root: &Path,
 ) -> Result<ProbeOutcome, ProbeFailure> {
     let scenarios = [

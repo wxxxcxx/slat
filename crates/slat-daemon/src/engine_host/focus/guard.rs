@@ -118,7 +118,7 @@ impl FocusGuard {
     /// is not a timer and cannot spin on a dead read.
     pub(in crate::engine_host) fn note_focus_fact_unreadable(
         &mut self,
-        error: &slat_domain::ReadError,
+        error: &slat_platform_api::legacy::ReadError,
     ) -> FocusUnreadable {
         let reason = error.to_string();
         let mut outcome = FocusUnreadable::default();

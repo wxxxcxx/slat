@@ -1,7 +1,7 @@
 //! Platform effect executor consuming full-target `Effect::Place` declarations
 //! from `slat-core::CoreMachine`, diffing against the last dispatched targets,
 //! and delegating landed writes and ADR-0047 stand-in flights to
-//! `slat_domain::apply_settled_targets_with_transitions`.
+//! `slat_platform_api::legacy::apply_settled_targets_with_transitions`.
 
 use super::SemanticExecutionContext;
 use super::action_effects::{ActionEffectBatch, execute_action_effects};
@@ -11,7 +11,7 @@ use crate::identity::WindowIdentityRegistry;
 use slat_core::{
     DisplayId, DisplaySpaces, Effect, LogicalWindowId, Notification, ProcessId, Rect, SpaceId,
 };
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, LayoutConfig, LayoutMemory, LayoutPassReport,
     LayoutWindowStatus, OffscreenCorner, PassFacts, PassOrigin, Point, PresentationBegin,
     SpaceVisibility, WindowId, WindowWriteError, WriteIntent,
@@ -298,18 +298,19 @@ impl PlatformEffectExecutor {
                     writer: ctx.writer,
                     identity,
                 };
-                let (report, begins) = slat_domain::apply_settled_targets_with_transitions(
-                    &targets,
-                    &self.config,
-                    facts,
-                    &reader,
-                    &translated_writer,
-                    ctx.diagnostics,
-                    ctx.standins,
-                    &mut self.memory,
-                    ctx.presentation,
-                    ctx.now,
-                );
+                let (report, begins) =
+                    slat_platform_api::legacy::apply_settled_targets_with_transitions(
+                        &targets,
+                        &self.config,
+                        facts,
+                        &reader,
+                        &translated_writer,
+                        ctx.diagnostics,
+                        ctx.standins,
+                        &mut self.memory,
+                        ctx.presentation,
+                        ctx.now,
+                    );
 
                 summary.written_frames = report
                     .window_results
@@ -461,7 +462,7 @@ fn offscreen_park_frame(screen_bounds: Rect, reference: Rect, corner: OffscreenC
 }
 
 pub(super) fn report_missing_surface(
-    diagnostics: &dyn slat_domain::DiagnosticsReporting,
+    diagnostics: &dyn slat_platform_api::legacy::DiagnosticsReporting,
     action: &str,
     id: LogicalWindowId,
 ) {
@@ -477,7 +478,7 @@ pub(super) fn report_missing_surface(
 }
 
 pub(super) fn report_window_effect_error(
-    diagnostics: &dyn slat_domain::DiagnosticsReporting,
+    diagnostics: &dyn slat_platform_api::legacy::DiagnosticsReporting,
     message: &str,
     surface: WindowId,
     error: &WindowWriteError,

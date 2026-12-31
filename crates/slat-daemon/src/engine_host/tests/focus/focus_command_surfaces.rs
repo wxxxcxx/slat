@@ -4,7 +4,7 @@
 //! regrown focus band is caught at each one.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn focus_command_activates_the_winner_and_presents_the_focused_border() {
@@ -30,11 +30,11 @@ fn focus_command_activates_the_winner_and_presents_the_focused_border() {
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
     assert_eq!(
         world.borrow().backdrop.last(),
-        Some(&Some(vec![slat_domain::BackdropSurface {
-            key: slat_domain::BackdropSurfaceKey::Focused,
-            state: slat_domain::BackdropState::Focused,
+        Some(&Some(vec![slat_platform_api::legacy::BackdropSurface {
+            key: slat_platform_api::legacy::BackdropSurfaceKey::Focused,
+            state: slat_platform_api::legacy::BackdropState::Focused,
             // Left container of the two-window fixture (1/phi split of 1000pt).
-            rect: slat_domain::Rect::new(0.0, 25.0, 618.0339887498949, 750.0),
+            rect: slat_platform_api::legacy::Rect::new(0.0, 25.0, 618.0339887498949, 750.0),
             corner_radius: 16.0,
         }])),
         "a focus move paints the resident focused border on the winner's container"
@@ -49,7 +49,7 @@ fn focus_command_activates_the_winner_and_presents_the_focused_border() {
 
 #[test]
 fn disabled_backdrop_config_still_presents_no_band() {
-    let zero_padding = slat_domain::LayoutPadding {
+    let zero_padding = slat_platform_api::legacy::LayoutPadding {
         top: 0.0,
         bottom: 0.0,
         left: 0.0,
@@ -58,9 +58,9 @@ fn disabled_backdrop_config_still_presents_no_band() {
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig {
             space_padding: zero_padding,
-            backdrop: slat_domain::BackdropConfig {
+            backdrop: slat_platform_api::legacy::BackdropConfig {
                 enabled: false,
-                ..slat_domain::BackdropConfig::default()
+                ..slat_platform_api::legacy::BackdropConfig::default()
             },
             ..LayoutConfig::default()
         },

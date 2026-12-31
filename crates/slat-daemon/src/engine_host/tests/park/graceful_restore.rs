@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::switch_to_an_empty_background_space;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn graceful_restore_counts_each_refused_window_exactly_once() {
@@ -34,7 +34,7 @@ fn graceful_restore_counts_each_refused_window_exactly_once() {
             .iter()
             .skip(before)
             .filter(|event| {
-                event.level == slat_domain::DiagnosticLevel::Error
+                event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                     && event.fields.get("window") == Some(&"2".to_string())
             })
             .count(),
@@ -194,7 +194,7 @@ fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
 
     assert!(
         diagnostics.0.borrow().iter().skip(before).any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.fields.get("window") == Some(&"1".to_string())
         }),
         "a parked window Accessibility cannot describe must be reported, not skipped"
@@ -284,7 +284,7 @@ fn graceful_restore_counts_a_managed_offscreen_window_whose_write_does_not_land(
 
     assert!(
         diagnostics.0.borrow().iter().skip(before).any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message == "window did not come back on screen"
                 && event.fields.get("window") == Some(&"1".to_string())
         }),
@@ -343,7 +343,7 @@ fn graceful_restore_leaves_a_minimized_window_the_snapshot_cannot_describe() {
     );
     assert!(
         diagnostics.0.borrow().iter().skip(before).any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message
                     == "window restore skipped: the application keeps the window out of the way"
                 && event.fields.get("window") == Some(&"1".to_string())
@@ -390,7 +390,7 @@ fn hidden_and_minimized_managed_windows_are_not_restored() {
     let skipped = diagnostics.0.borrow()[before..]
         .iter()
         .filter(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message
                     == "window restore skipped: the application keeps the window out of the way"
         })
@@ -512,7 +512,7 @@ fn graceful_restore_counts_a_window_neither_locator_can_find() {
         "a failed lookup must not move the window"
     );
     let reported = diagnostics.0.borrow().iter().skip(before).any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "window write refused"
             && event.fields.get("window") == Some(&"1".to_string())
             && event.fields.get("spaces") == Some(&"7".to_string())
@@ -575,13 +575,14 @@ fn graceful_restore_centers_a_background_space_window_on_its_own_display() {
 
     assert_eq!(host.graceful_restore(), 0);
 
-    let expected = slat_domain::centered(slat_domain::RESTORE_SIZE, other);
+    let expected =
+        slat_platform_api::legacy::centered(slat_platform_api::legacy::RESTORE_SIZE, other);
     assert_eq!(
         world.borrow().frames[&WindowId(1)],
         expected,
         "the window is centred on the display that owns its Space"
     );
-    assert!(!slat_domain::frame_is_visible(
+    assert!(!slat_platform_api::legacy::frame_is_visible(
         world.borrow().frames[&WindowId(1)],
         &[active]
     ));
@@ -624,7 +625,7 @@ fn graceful_restore_leaves_a_window_alone_when_its_space_is_unreadable() {
     assert_eq!(world.borrow().writes, writes);
     assert!(
         diagnostics.0.borrow().iter().skip(before).any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message == "window Space unreadable during restore"
                 && event.fields.get("window") == Some(&"1".to_string())
         }),

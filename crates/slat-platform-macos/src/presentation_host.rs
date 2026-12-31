@@ -6,9 +6,9 @@
 //! caches live here, never in the daemon. Toast presentation is the one
 //! edge-triggered intent and is forwarded once per call.
 
-use crate::legacy::{BackdropPresenting, InteractionPresenting};
 use crate::tick::{MacosTickHub, TickTarget};
 use slat_core::{DisplayId, SpaceId};
+use slat_platform_api::legacy::{BackdropPresenting, InteractionPresenting};
 use slat_platform_api::{
     BackdropSurface, PointerCursor, Presentation, SlotDragHandlePlacement, SplitHandlePlacement,
     ToastDisplayAnchor, ToastFrame, ToastSpec,

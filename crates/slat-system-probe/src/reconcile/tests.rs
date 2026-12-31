@@ -1,7 +1,7 @@
 use super::observe::{ManualReconcileReply, ReconcileObservation, poll_until_reconcile_converged};
 use super::space::{FAILURE_DUMP_ARTIFACT, shared_helper_space, write_failure_dump};
 use crate::ProbeFailure;
-use slat_domain::{Rect, SpaceId, WindowId};
+use slat_platform_api::legacy::{Rect, SpaceId, WindowId};
 use std::time::Duration;
 
 const TARGET: Rect = Rect::new(100.0, 200.0, 800.0, 500.0);

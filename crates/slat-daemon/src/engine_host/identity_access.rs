@@ -133,8 +133,8 @@ where
     /// Ticket 01 encoded form. The real record is never mutated.
     pub(in crate::engine_host) fn encoded_live_window(
         &self,
-        live: &slat_domain::LiveWindow,
-    ) -> Option<slat_domain::LiveWindow> {
+        live: &slat_platform_api::legacy::LiveWindow,
+    ) -> Option<slat_platform_api::legacy::LiveWindow> {
         let logical = self.identity.logical_id_for_surface(live.id())?;
         let encoded = u32::try_from(logical.0).ok()?;
         let mut clone = live.clone();

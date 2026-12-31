@@ -1,5 +1,7 @@
 use super::*;
-use slat_domain::{CreateSpaceOutcome, DestroySpaceOutcome, MoveSpaceOutcome, ToastText};
+use slat_platform_api::legacy::{
+    CreateSpaceOutcome, DestroySpaceOutcome, MoveSpaceOutcome, ToastText,
+};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -23,13 +25,13 @@ where
                 outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer),
             },
             EngineCommand::InsertFocused(_) => EngineCommandResult::Inserted {
-                outcome: Err(slat_domain::WindowInsertError::NoFocusedWindow),
+                outcome: Err(slat_platform_api::legacy::WindowInsertError::NoFocusedWindow),
             },
             EngineCommand::AdjustLayoutRatio(_) => EngineCommandResult::SlotProfileEdited {
-                outcome: slat_domain::SlotProfileEditOutcome::NoFocusedTilingWindow,
+                outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoFocusedTilingWindow,
             },
             _ => EngineCommandResult::Paused {
-                reason: slat_domain::PauseReason::StageManager,
+                reason: slat_platform_api::legacy::PauseReason::StageManager,
             },
         }
     }
@@ -52,7 +54,8 @@ where
             } => {
                 let layer_jump = matches!(
                     command,
-                    slat_domain::FocusCommand::Floating | slat_domain::FocusCommand::Tiling
+                    slat_platform_api::legacy::FocusCommand::Floating
+                        | slat_platform_api::legacy::FocusCommand::Tiling
                 );
                 let refused = if layer_jump {
                     focused_window.is_none()

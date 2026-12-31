@@ -1,6 +1,6 @@
 use super::*;
 
-fn window_record(id: u32, pid: i32, layer: slat_domain::WindowLayer) -> Window {
+fn window_record(id: u32, pid: i32, layer: slat_platform_api::legacy::WindowLayer) -> Window {
     Window {
         id: WindowId(id),
         pid: ProcessId(pid),
@@ -12,9 +12,9 @@ fn window_record(id: u32, pid: i32, layer: slat_domain::WindowLayer) -> Window {
     }
 }
 
-fn live_window(id: u32, pid: i32, title: Option<&str>) -> slat_domain::LiveWindow {
-    slat_domain::LiveWindow {
-        window: window_record(id, pid, slat_domain::WindowLayer::Normal),
+fn live_window(id: u32, pid: i32, title: Option<&str>) -> slat_platform_api::legacy::LiveWindow {
+    slat_platform_api::legacy::LiveWindow {
+        window: window_record(id, pid, slat_platform_api::legacy::WindowLayer::Normal),
         frame: Some(Rect::new(10.0, 10.0, 400.0, 300.0)),
         title: title.map(str::to_string),
         subrole: None,
@@ -33,15 +33,19 @@ fn live_window(id: u32, pid: i32, title: Option<&str>) -> slat_domain::LiveWindo
 fn helper_identity_does_not_need_the_ax_generation() {
     let helper = ProcessId(4242);
     let windows = vec![
-        window_record(7, 4242, slat_domain::WindowLayer::Normal),
-        window_record(8, 4242, slat_domain::WindowLayer::Normal),
+        window_record(7, 4242, slat_platform_api::legacy::WindowLayer::Normal),
+        window_record(8, 4242, slat_platform_api::legacy::WindowLayer::Normal),
     ];
     let window = verify_helper_window_identity(&windows, WindowId(7), helper)
         .expect("the WindowServer record names the helper");
     assert_eq!(window.id, WindowId(7));
     assert_eq!(window.pid, helper);
 
-    let other_process = vec![window_record(7, 9999, slat_domain::WindowLayer::Normal)];
+    let other_process = vec![window_record(
+        7,
+        9999,
+        slat_platform_api::legacy::WindowLayer::Normal,
+    )];
     let message = verify_helper_window_identity(&other_process, WindowId(7), helper)
         .expect_err("another process's record is not the helper");
     assert!(
@@ -49,7 +53,7 @@ fn helper_identity_does_not_need_the_ax_generation() {
         "{message:?}"
     );
 
-    let mut offscreen = window_record(7, 4242, slat_domain::WindowLayer::Normal);
+    let mut offscreen = window_record(7, 4242, slat_platform_api::legacy::WindowLayer::Normal);
     offscreen.is_on_screen = false;
     let message = verify_helper_window_identity(&[offscreen], WindowId(7), helper)
         .expect_err("an off-screen record cannot prove the surface half");
@@ -181,13 +185,13 @@ fn unknown_arguments_fail_closed() {
 
 #[test]
 fn native_pass_through_overlay_detector_ignores_normal_windows_and_other_pids() {
-    use slat_domain::WindowLayer;
+    use slat_platform_api::legacy::WindowLayer;
 
-    let daemon = slat_domain::ProcessId(4242);
+    let daemon = slat_platform_api::legacy::ProcessId(4242);
     let overlay_rect = Rect::new(100.0, 100.0, 40.0, 40.0);
-    let window = |id, pid, layer, bounds| slat_domain::Window {
+    let window = |id, pid, layer, bounds| slat_platform_api::legacy::Window {
         id: WindowId(id),
-        pid: slat_domain::ProcessId(pid),
+        pid: slat_platform_api::legacy::ProcessId(pid),
         app_name: None,
         layer,
         is_on_screen: true,

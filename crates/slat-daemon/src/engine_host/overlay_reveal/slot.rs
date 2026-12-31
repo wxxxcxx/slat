@@ -10,7 +10,7 @@ use super::geometry::reveal_contains;
 use super::stack::OccluderSnapshot;
 use super::timing::RevealTiming;
 use super::{RevealChange, verdict_change};
-use slat_domain::{
+use slat_platform_api::legacy::{
     Point, Rect, SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePlacement, visible_rect_difference,
 };
 use std::time::Instant;

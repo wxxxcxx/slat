@@ -1,7 +1,7 @@
 //! Theme helpers shared by the modules in this directory.
 
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// `ruleSource` from the same dump projection `slat status --windows` prints.
 pub(crate) fn dump_rule_source(
@@ -39,13 +39,13 @@ pub(crate) fn moved_window_host(
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.spaces.window_space(LogicalWindowId(2)),
         Some(SpaceId(2)),

@@ -5,33 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Which code path started a layout pass — fact data a strategy may key on,
-/// never an animation permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PassOrigin {
-    /// A command entry: insert, ratio, Slot Profile.
-    Command,
-    /// A keyboard swap or container swap: the ADR-0044 tracer entry.
-    Swap,
-    /// A reconcile pass the user asked for explicitly (Manual Reconcile).
-    Reconcile,
-    /// A display topology change reflowing the surviving displays' Spaces.
-    DisplayReflow,
-    /// A tile left the layout — closed, minimized or hidden — and the pass
-    /// reflows the survivors into the freed space.
-    WindowGone,
-    /// Every other caller.
-    Background,
-}
+pub use slat_platform_api::legacy::PassOrigin;
 
-impl PassOrigin {
-    pub const fn begins_layout_animation(self) -> bool {
-        matches!(
-            self,
-            Self::Command | Self::Swap | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
-        )
-    }
-}
 /// Why the engine was marked dirty for the next reconcile boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DirtyReason {

@@ -1,7 +1,7 @@
-use slat_domain::{RuleAction, RuleMatch, WindowRule};
 use slat_ipc::{
     RuleDecisionReport, RuleExplainReport, RuleFactReport, RuleFactsReport, RuleUndoReport,
 };
+use slat_platform_api::legacy::{RuleAction, RuleMatch, WindowRule};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 

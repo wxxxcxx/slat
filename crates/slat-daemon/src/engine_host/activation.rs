@@ -114,7 +114,7 @@ where
 
     pub(super) fn report_activation_space_refusal(&self, window_id: WindowId, reason: String) {
         self.report_activation_space_event(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             "activation refused across a Space boundary",
             window_id,
             reason,
@@ -123,7 +123,7 @@ where
 
     fn report_activation_space_event(
         &self,
-        level: slat_domain::DiagnosticLevel,
+        level: slat_platform_api::legacy::DiagnosticLevel,
         message: &str,
         window_id: WindowId,
         reason: String,
@@ -186,7 +186,7 @@ where
         fields.insert("count".into(), entry.count.to_string());
         fields.insert("reason".into(), entry.reason.clone());
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "pointer click refused across a Space boundary",
             fields,
             BTreeMap::new(),

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The platform-side presenter recorder. It stands in for
 /// `SystemStandInPresenter`, so a call recorded here is the last hop before

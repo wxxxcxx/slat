@@ -4,7 +4,7 @@
 use super::super::*;
 use crate::engine_host::EngineDesktop;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 pub(super) fn press_monocle_on<D, W, G>(
     host: &mut EngineHost<D, W, G>,
@@ -23,7 +23,7 @@ pub(super) fn press_monocle_on<D, W, G>(
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 }
@@ -51,7 +51,7 @@ fn monocle_freezes_when_a_sheet_owns_the_focus() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let target = slat_domain::maximize_target_rect(
+    let target = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -175,7 +175,7 @@ fn an_unreadable_focus_fact_freezes_the_target() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let target = slat_domain::maximize_target_rect(
+    let target = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -209,7 +209,7 @@ fn monocle_freezes_on_an_open_panel_that_sits_in_the_floating_layer() {
     host.spaces.add_floating_window(LogicalWindowId(31));
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let target = slat_domain::maximize_target_rect(
+    let target = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -256,7 +256,7 @@ fn monocle_freezes_on_a_readable_window_with_no_standard_subrole() {
     host.start();
     press_monocle_on(&mut host, &world, WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let target = slat_domain::maximize_target_rect(
+    let target = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -325,7 +325,10 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
     let limited = WindowId(1);
     world.borrow_mut().limits.insert(
         limited,
-        WindowLimits::from_sizes(None, Some(slat_domain::Size::new(800.0, 600.0))),
+        WindowLimits::from_sizes(
+            None,
+            Some(slat_platform_api::legacy::Size::new(800.0, 600.0)),
+        ),
     );
     host.start();
     press_monocle_on(&mut host, &world, limited);
@@ -337,8 +340,8 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
     );
     assert_eq!(
         world.borrow().frames.get(&limited),
-        Some(&slat_domain::centered(
-            slat_domain::Size::new(800.0, 600.0),
+        Some(&slat_platform_api::legacy::centered(
+            slat_platform_api::legacy::Size::new(800.0, 600.0),
             display
         )),
         "the target is centred on the display at its largest admissible size"
@@ -349,7 +352,7 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
             .and_then(|memory| memory.known_limits(legacy_surface_to_logical(limited))),
         Some(WindowLimits::from_sizes(
             None,
-            Some(slat_domain::Size::new(800.0, 600.0))
+            Some(slat_platform_api::legacy::Size::new(800.0, 600.0))
         )),
         "the pass records the limits it read"
     );
@@ -360,7 +363,7 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
 /// AX writes.
 #[test]
 fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
-    use slat_domain::StandInMode;
+    use slat_platform_api::legacy::StandInMode;
     let scenario = scripted_scenario(&[1, 2]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -383,11 +386,11 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let display = host.target_display().unwrap().visible_frame;
-    let maximize_rect = slat_domain::maximize_target_rect(
+    let maximize_rect = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -429,7 +432,7 @@ fn ticket_03_monocle_enter_handoff_exit_fly_standin_and_unpark() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     settle_frame_animations(&mut host);
@@ -477,7 +480,7 @@ fn closing_the_maximized_target_restores_all_parked_windows_in_chain_order() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     for parked in [WindowId(2), WindowId(3)] {
@@ -529,7 +532,7 @@ fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let frames_before = world.borrow().frames.clone();
@@ -539,40 +542,44 @@ fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
 
     assert_eq!(
         host.execute(EngineCommand::Focus {
-            command: slat_domain::FocusCommand::Right,
+            command: slat_platform_api::legacy::FocusCommand::Right,
             floating_entry: None,
         }),
         EngineCommandResult::Focused {
-            command: slat_domain::FocusCommand::Right,
+            command: slat_platform_api::legacy::FocusCommand::Right,
             owner: FocusOwner::None,
             focused_window: None,
             changed: false,
         }
     );
     assert_eq!(
-        host.execute(EngineCommand::Swap(slat_domain::FocusDirection::Right)),
+        host.execute(EngineCommand::Swap(
+            slat_platform_api::legacy::FocusDirection::Right
+        )),
         EngineCommandResult::Swapped {
-            outcome: slat_domain::ContainerSwapOutcome::Rejected(
-                slat_domain::ContainerSwapRejection::Busy,
+            outcome: slat_platform_api::legacy::ContainerSwapOutcome::Rejected(
+                slat_platform_api::legacy::ContainerSwapRejection::Busy,
             ),
         }
     );
     assert_eq!(
-        host.execute(EngineCommand::InsertFocused(slat_domain::ChainEdge::First)),
+        host.execute(EngineCommand::InsertFocused(
+            slat_platform_api::legacy::ChainEdge::First
+        )),
         EngineCommandResult::Inserted {
-            outcome: Err(slat_domain::WindowInsertError::Busy),
+            outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
         }
     );
     assert_eq!(
         host.execute(EngineCommand::AdjustLayoutRatio(
-            slat_domain::LayoutRatioAction::Cycle,
+            slat_platform_api::legacy::LayoutRatioAction::Cycle,
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Busy,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
         }
     );
     assert_eq!(
-        host.execute_directional_hotkey(slat_domain::FocusDirection::Right),
+        host.execute_directional_hotkey(slat_platform_api::legacy::FocusDirection::Right),
         super::super::DirectionalHotkeyOutcome::NoFocus
     );
 
@@ -596,7 +603,7 @@ pub(super) fn animated_monocle_host() -> (
     let standins = RecordingEngineStandIns::default();
     let (host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -670,7 +677,7 @@ fn monocle_enter_orders_cover_then_all_parks_then_flight_then_target_unpark() {
         frame < unpark && unpark < dismiss,
         "the target unpark lands after the flight and before its cover leaves: {events:?}"
     );
-    let target = slat_domain::maximize_target_rect(
+    let target = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -694,7 +701,7 @@ fn monocle_exit_restores_siblings_only_after_target_cover_flight_ends() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
@@ -731,7 +738,10 @@ fn monocle_exit_restores_siblings_only_after_target_cover_flight_ends() {
         "phase 4 unparks the target, hides its cover, then restores the sibling: {events:?}"
     );
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "the sibling is back on screen after the landing"
     );
 }
@@ -747,7 +757,7 @@ fn monocle_reentry_discards_an_interrupted_exit_sibling_restore() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     // Re-enter before the exit animation lands: the new layout owns the
@@ -759,7 +769,7 @@ fn monocle_reentry_discards_an_interrupted_exit_sibling_restore() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     settle_frame_animations(&mut host);
@@ -812,7 +822,7 @@ fn monocle_exit_siblings_restore_inside_the_landing_drain() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     host.advance_frame_animations(std::time::Instant::now() + std::time::Duration::from_secs(10));

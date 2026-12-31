@@ -3,7 +3,7 @@ use super::DragGateProducer;
 use super::EngineDesktop;
 use super::EngineHost;
 use super::NativePress;
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LogicalWindowId,
     PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
     WindowWriting, split_handle_at, split_handle_placements,
@@ -62,7 +62,7 @@ where
                 ),
             );
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 "pointer engine event",
                 fields,
                 std::collections::BTreeMap::new(),
@@ -104,8 +104,8 @@ where
 
     fn begin_pointer_interaction(
         &mut self,
-        origin: slat_domain::PointerOrigin,
-        point: slat_domain::Point,
+        origin: slat_platform_api::legacy::PointerOrigin,
+        point: slat_platform_api::legacy::Point,
         now: Instant,
     ) {
         // Split Handles, the focused Slot's Slot Drag Handle and a native
@@ -147,7 +147,7 @@ where
         // click. The Overlay installs the divider's shape over its reachable
         // pixels only (ADR-0045 §2), so a covered divider pixel is delivered to
         // the window above and must not start a Split Handle drag.
-        if origin == slat_domain::PointerOrigin::Local
+        if origin == slat_platform_api::legacy::PointerOrigin::Local
             && self
                 .spaces
                 .current_space()
@@ -211,8 +211,8 @@ where
     /// gate.
     fn begin_native_press_hit_test(
         &mut self,
-        point: slat_domain::Point,
-        displays: &[slat_domain::DisplayInfo],
+        point: slat_platform_api::legacy::Point,
+        displays: &[slat_platform_api::legacy::DisplayInfo],
         now: Instant,
     ) {
         let windows = match self.desktop.window_hit_test_order() {
@@ -222,7 +222,7 @@ where
                 return;
             }
         };
-        let own_pid = slat_domain::ProcessId(std::process::id() as i32);
+        let own_pid = slat_platform_api::legacy::ProcessId(std::process::id() as i32);
         // The window the press landed on is the first on-screen window whose
         // bounds contain the point; earlier entries without the point (or
         // without readable bounds, which the WindowServer treats as not
@@ -238,7 +238,7 @@ where
             .filter(|window| {
                 window.is_on_screen
                     && window.pid != own_pid
-                    && window.layer == slat_domain::WindowLayer::Normal
+                    && window.layer == slat_platform_api::legacy::WindowLayer::Normal
             })
             .find(|window| {
                 window
@@ -252,11 +252,11 @@ where
                     .filter(|window| {
                         window.is_on_screen
                             && window.pid != own_pid
-                            && window.layer == slat_domain::WindowLayer::Normal
+                            && window.layer == slat_platform_api::legacy::WindowLayer::Normal
                     })
                     .find(|window| {
                         window.cg_bounds.is_some_and(|bounds| {
-                            let expanded = slat_domain::Rect::new(
+                            let expanded = slat_platform_api::legacy::Rect::new(
                                 bounds.origin.x - RESIZE_BORDER_MARGIN,
                                 bounds.origin.y - RESIZE_BORDER_MARGIN,
                                 bounds.size.width + RESIZE_BORDER_MARGIN * 2.0,
@@ -314,7 +314,7 @@ where
             fields.insert("reason".into(), reason.to_string());
         }
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             message,
             fields,
             BTreeMap::new(),
@@ -335,8 +335,8 @@ where
     pub(super) fn stand_in_is_in_pointer_space(
         &mut self,
         window_id: LogicalWindowId,
-        point: slat_domain::Point,
-        displays: &[slat_domain::DisplayInfo],
+        point: slat_platform_api::legacy::Point,
+        displays: &[slat_platform_api::legacy::DisplayInfo],
     ) -> bool {
         let Some(surface) = self.active_surface(window_id) else {
             return false;
@@ -377,8 +377,8 @@ where
 
     pub(super) fn visible_space_under_pointer(
         &self,
-        point: slat_domain::Point,
-        displays: &[slat_domain::DisplayInfo],
+        point: slat_platform_api::legacy::Point,
+        displays: &[slat_platform_api::legacy::DisplayInfo],
     ) -> Option<SpaceId> {
         displays
             .iter()
@@ -390,8 +390,8 @@ where
     fn debug_pointer_stage(
         &self,
         stage: &str,
-        origin: slat_domain::PointerOrigin,
-        point: slat_domain::Point,
+        origin: slat_platform_api::legacy::PointerOrigin,
+        point: slat_platform_api::legacy::Point,
         space: Option<SpaceId>,
     ) {
         let mut fields = std::collections::BTreeMap::new();
@@ -402,7 +402,7 @@ where
             fields.insert("space".into(), space.0.to_string());
         }
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "pointer slot drag stage",
             fields,
             std::collections::BTreeMap::new(),

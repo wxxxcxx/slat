@@ -4,7 +4,7 @@
 //! `EngineDesktop` supplies both; test fakes supply their own, so the module
 //! never depends on the full desktop port.
 
-use slat_domain::{Point, PointerReading, ReadError, Window, WindowReading};
+use slat_platform_api::legacy::{Point, PointerReading, ReadError, Window, WindowReading};
 
 pub(crate) trait HandleFrameReading {
     fn handle_hit_test_order(&self) -> Result<Vec<Window>, ReadError>;

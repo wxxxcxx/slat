@@ -25,7 +25,7 @@
 
 use super::*;
 use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
-use slat_domain::{
+use slat_platform_api::legacy::{
     Rect, SlotProfile, StandInMode, WriteIntent, calculate_offscreen_rect, cover_transition,
 };
 
@@ -231,8 +231,8 @@ where
             Some(follow.space),
             &display,
             super::super::layout::LayoutFactSource::Cached { interactive: false },
-            slat_domain::PassOrigin::Command,
-            slat_domain::SpaceVisibility::Visible,
+            slat_platform_api::legacy::PassOrigin::Command,
+            slat_platform_api::legacy::SpaceVisibility::Visible,
             &followed,
         );
         for window_id in &followed {
@@ -267,7 +267,7 @@ where
     /// takes the cancel path.
     pub(in crate::engine_host) fn end_split_handle_drag(
         &mut self,
-        point: slat_domain::Point,
+        point: slat_platform_api::legacy::Point,
         now: Instant,
     ) {
         let placements = self.current_split_handle_placements();
@@ -313,7 +313,9 @@ where
         // A cancel must not strand an `Idle` line under a pointer that still
         // rests on the seam: re-judge the pointer that actually is where it is.
         if let Some(space) = self.spaces.current_space() {
-            if let Ok(point) = slat_domain::PointerReading::pointer_location(&self.desktop) {
+            if let Ok(point) =
+                slat_platform_api::legacy::PointerReading::pointer_location(&self.desktop)
+            {
                 self.overlay_pointer_moved(point, now);
             }
             if had_verdict {

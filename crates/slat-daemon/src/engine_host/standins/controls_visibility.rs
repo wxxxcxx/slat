@@ -1,8 +1,8 @@
 //! Engine-side visibility delegation to the implementation-package host.
 
 use super::*;
-use slat_domain::Point;
 use slat_engine::DirtyReason;
+use slat_platform_api::legacy::Point;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where

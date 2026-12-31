@@ -1,7 +1,7 @@
 //! Window reading layer for background pre-layout: overlays hydrated
 //! off-Space AX facts on top of the ordinary registry reader.
 
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayId, LiveWindow, LogicalWindowId, OffSpaceWindowFacts, Point, ProcessId, ReadError, Rect,
     Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
 };

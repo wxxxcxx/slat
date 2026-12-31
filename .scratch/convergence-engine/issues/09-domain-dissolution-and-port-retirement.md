@@ -1,6 +1,6 @@
 # 09: domain 解散收尾与旧端口退役
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 08 实现包定时器与剩余动画收单 tick
 Requires: none
 
@@ -11,3 +11,10 @@ Requires: none
 - [ ] WindowWriting 与包装器链、旧能力端口删除；Park/Unpark 不出实现包。
 - [ ] 每条迁移/删除测试在覆盖账本写明去向与可执行替代 evidence；原测试名优先保留。
 - [ ] 相关 crate 测试与全仓确定性套件通过。
+
+
+## Comments
+
+- 2026-12-31 切片 1：删除 `crates/slat-domain` 兼容门面；legacy 模块从 `slat-platform-macos::legacy` 移入 `slat-platform-api::legacy`（`extern crate self as slat_platform_api`、PassOrigin/缓动插值本地化，使 api 仍只依赖 core）。所有 `slat_domain::` / `crate::legacy::` 引用改为 `slat_platform_api::legacy::`；config/cli/system-probe 补 `slat-platform-api` 依赖；移除 macos `slat-engine` 旧依赖保留待验；workspace EXPECTED_DEPS、公开面、allowlist、real-machine 路径、test-ledger 路径同步；`scripts/dir` 与 rm 已删 `crates/slat-domain`。
+- 验证：`cargo test --workspace` 通过（`/tmp/ws-09b.log`）；`./scripts/check` 通过（`/tmp/check-09b.log`）；`check-workspace`/`check-file-policy`/`check-ledger`/`check-doc-contracts` 通过。
+- 未完成：WindowWriting/包装器链/旧能力端口与旧 RESTORE/keybinding 分发迁移、Park/Unpark 收敛到实现包、测试按目标 crate 迁移与 ledger 逐条去向说明、ticket 验收勾选；当前 api legacy 仍是整体搬迁切片。

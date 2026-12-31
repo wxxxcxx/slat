@@ -1,7 +1,7 @@
 //! The reveal machine: pointer entry, gesture freeze and exit-delay hiding.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
@@ -10,7 +10,7 @@ fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
         LogicalWindowId(1),
         SnapshotTarget {
             target_aspect_ratio: 2.0,
-            best_capture_size: slat_domain::Size::new(800.0, 400.0),
+            best_capture_size: slat_platform_api::legacy::Size::new(800.0, 400.0),
         },
     );
     host.refresh_standin_control_capabilities();
@@ -68,17 +68,19 @@ fn gestures_freeze_the_reveal_machine() {
     // A Split Handle drag takes the pointer; motion events must not touch the
     // machine afterwards.
     let tree = host.spaces.current_view().unwrap().spine_tree();
-    let split =
-        slat_domain::split_handle_placements(&tree, host.target_display().unwrap().visible_frame)
-            .into_iter()
-            .next()
-            .expect("two windows expose one split handle");
+    let split = slat_platform_api::legacy::split_handle_placements(
+        &tree,
+        host.target_display().unwrap().visible_frame,
+    )
+    .into_iter()
+    .next()
+    .expect("two windows expose one split handle");
     let split_point = Point::new(
         split.handle_rect.origin.x + split.handle_rect.size.width / 2.0,
         split.handle_rect.origin.y + split.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: split_point,
     });

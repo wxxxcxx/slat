@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// §4.2 says "insert after the target focus". The generic tiling-insert path
 /// first honours a *departure slot*: a window that has left this Known Space
@@ -45,10 +45,10 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     // target Space owns no focus and the move appends at its tail.
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             false,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_eq!(
         host.spaces
@@ -81,10 +81,10 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     world.borrow_mut().focused_now = Some(WindowId(1));
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Id(DisplayId("left".into())),
+            slat_platform_api::legacy::DisplayTarget::Id(DisplayId("left".into())),
             false,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_eq!(
         host.spaces
@@ -114,10 +114,10 @@ fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
     );
     assert_eq!(
         host.move_focused_container_to_display(
-            slat_domain::DisplayTarget::Direction(FocusDirection::Right),
+            slat_platform_api::legacy::DisplayTarget::Direction(FocusDirection::Right),
             false,
         ),
-        slat_domain::ContainerMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
     assert_eq!(
         host.spaces
@@ -206,7 +206,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
 
     assert_eq!(
         diagnostics.category(),
-        slat_domain::DiagnosticCategory::StandinSpace,
+        slat_platform_api::legacy::DiagnosticCategory::StandinSpace,
         "stand-in Space events must use the presentation host's own reporter"
     );
     let notices = standin_space_events(&diagnostics);
@@ -214,7 +214,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
     assert!(
         notices
             .iter()
-            .all(|event| event.level == slat_domain::DiagnosticLevel::Notice)
+            .all(|event| event.level == slat_platform_api::legacy::DiagnosticLevel::Notice)
     );
     let mismatch = &notices[0];
     assert_eq!(mismatch.fields.get("window").map(String::as_str), Some("1"));
@@ -271,7 +271,7 @@ fn a_persistently_unreadable_standin_space_escalates_to_one_error() {
     assert!(
         transient
             .iter()
-            .all(|event| event.level == slat_domain::DiagnosticLevel::Notice)
+            .all(|event| event.level == slat_platform_api::legacy::DiagnosticLevel::Notice)
     );
     let persistent = events
         .iter()
@@ -280,7 +280,7 @@ fn a_persistently_unreadable_standin_space_escalates_to_one_error() {
     assert_eq!(persistent.len(), 1, "{events:?}");
     assert_eq!(
         persistent[0].level,
-        slat_domain::DiagnosticLevel::Error,
+        slat_platform_api::legacy::DiagnosticLevel::Error,
         "a Space that stays unreadable past the transient bound is a real anomaly"
     );
     assert_eq!(

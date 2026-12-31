@@ -13,7 +13,7 @@ mod identity;
 pub(crate) mod test_support_ids {
     //! Test-fixture helpers for constructing logical ids. Production code
     //! translates exclusively through `WindowIdentityRegistry`.
-    use slat_domain::{LogicalWindowId, WindowId};
+    use slat_platform_api::legacy::{LogicalWindowId, WindowId};
 
     pub(crate) fn legacy_surface_to_logical(id: WindowId) -> LogicalWindowId {
         LogicalWindowId(u64::from(id.0))

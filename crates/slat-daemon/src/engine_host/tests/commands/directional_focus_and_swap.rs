@@ -1,7 +1,7 @@
 //! Directional focus, hotkey swap and max-layer toggles.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain() {
@@ -59,7 +59,8 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         .unwrap();
     assert_eq!(
         moved_frame.origin.x,
-        floating_frame.origin.x - slat_domain::LayoutConfig::default().floating_move_step
+        floating_frame.origin.x
+            - slat_platform_api::legacy::LayoutConfig::default().floating_move_step
     );
 
     assert!(matches!(
@@ -229,7 +230,7 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
     assert_eq!(
         host.execute_directional_hotkey(FocusDirection::Right),
         DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Rejected(
-            slat_domain::ContainerSwapRejection::NoNeighbour
+            slat_platform_api::legacy::ContainerSwapRejection::NoNeighbour
         ))
     );
     assert!(writer.writes().borrow().is_empty());
@@ -254,7 +255,7 @@ fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
             outcome: ContainerSwapOutcome::Rejected(
-                slat_domain::ContainerSwapRejection::UnsupportedContainer
+                slat_platform_api::legacy::ContainerSwapRejection::UnsupportedContainer
             )
         }
     );

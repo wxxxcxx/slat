@@ -1,7 +1,7 @@
 //! The native press gate, its manual reconcile overrides and gate ordering.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn manual_reconcile_queues_behind_a_gate_and_disabled_does_no_work() {
@@ -249,7 +249,7 @@ fn mouse_up_ordering_with_slot_drag_keeps_producers_independent() {
     let slot_handle = slot_drag_handle(&host);
     let slot_point = slot_handle.click_point().unwrap();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: slot_point,
     });
@@ -408,7 +408,7 @@ fn a_force_release_keeps_a_live_slot_drag_gated() {
     let slot_handle = slot_drag_handle(&host);
     let slot_point = slot_handle.click_point().unwrap();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: slot_point,
     });

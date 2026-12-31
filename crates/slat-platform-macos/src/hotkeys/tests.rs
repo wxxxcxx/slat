@@ -1,6 +1,8 @@
 use super::GlobalHotkeyManager;
 use super::types::{LocalMonitorBackend, SessionTapBackend};
-use crate::legacy::{HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers};
+use slat_platform_api::legacy::{
+    HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

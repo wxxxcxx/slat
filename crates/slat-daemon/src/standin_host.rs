@@ -13,7 +13,7 @@ pub(crate) type StandInHost = std::rc::Rc<std::cell::RefCell<Box<dyn StandInHost
 pub(crate) use slat_platform_macos::{StandInHost, StandInHostPorts};
 
 use slat_core::{LogicalWindowId, Rect, SpaceId};
-use slat_domain::{
+use slat_platform_api::legacy::{
     ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
     StandInLanding, StandInMode, StandInPresenter,
 };

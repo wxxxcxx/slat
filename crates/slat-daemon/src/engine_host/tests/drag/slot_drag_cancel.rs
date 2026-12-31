@@ -1,7 +1,7 @@
 //! Slot Drag cancellations caused by lifecycle and visible Space changes.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display() {
@@ -39,7 +39,7 @@ fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display(
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -65,11 +65,17 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let config = current_view(&host.spaces).spine_tree().config;
-    let chain = slat_domain::WindowChain::from_entries(vec![slat_domain::WindowChainEntry {
-        window_id: LogicalWindowId(1),
-        first_seen_seq: 0,
-    }]);
-    let tree = slat_domain::spine_tree(&chain, &slat_domain::SlotProfile::default(), config);
+    let chain = slat_platform_api::legacy::WindowChain::from_entries(vec![
+        slat_platform_api::legacy::WindowChainEntry {
+            window_id: LogicalWindowId(1),
+            first_seen_seq: 0,
+        },
+    ]);
+    let tree = slat_platform_api::legacy::spine_tree(
+        &chain,
+        &slat_platform_api::legacy::SlotProfile::default(),
+        config,
+    );
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()
@@ -85,7 +91,7 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: center,
     });
@@ -145,7 +151,7 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
             handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
         );
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_domain::KeyModifiers::empty(),
+            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: handle_center,
         });
@@ -215,7 +221,7 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -233,12 +239,14 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
     );
 
     assert!(matches!(
-        host.execute(slat_domain::EngineCommand::SetSlotProfileRatio {
-            slot: 0,
-            ratio: 0.73,
-        }),
-        slat_domain::EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+        host.execute(
+            slat_platform_api::legacy::EngineCommand::SetSlotProfileRatio {
+                slot: 0,
+                ratio: 0.73,
+            }
+        ),
+        slat_platform_api::legacy::EngineCommandResult::SlotProfileEdited {
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     ));
     assert!(host.slot_drag.is_none());
@@ -295,7 +303,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -405,7 +413,7 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
         );
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_domain::KeyModifiers::empty(),
+            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: handle_center,
         });
@@ -434,8 +442,9 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             }
             "display" => host.on_system_event(SystemEvent::DisplaysChanged),
             "applicationHidden" => host.on_system_event(SystemEvent::ApplicationHidden),
-            "stageManager" => host
-                .on_stage_manager_observation(slat_domain::StageManagerObservation::Enabled(true)),
+            "stageManager" => host.on_stage_manager_observation(
+                slat_platform_api::legacy::StageManagerObservation::Enabled(true),
+            ),
             "candidateAppeared" => host.on_window_fact(WindowFactChange::Appeared(WindowId(9))),
             _ => unreachable!(),
         }

@@ -276,7 +276,7 @@ where
             fields.insert("window".into(), self.window_label(window_id).to_string());
             fields.insert("reason".into(), error.to_string());
             self.desktop_diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Error,
+                slat_platform_api::legacy::DiagnosticLevel::Error,
                 "floating geometry write refused",
                 fields,
                 BTreeMap::new(),
@@ -311,7 +311,8 @@ where
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let parked = !screens.is_empty() && !slat_domain::frame_is_visible(before, &screens);
+        let parked =
+            !screens.is_empty() && !slat_platform_api::legacy::frame_is_visible(before, &screens);
         let intent = if parked {
             WriteIntent::park(requested)
         } else {
@@ -360,7 +361,7 @@ where
             window_id,
             before,
             kind,
-            deadline: now + Duration::from_millis(slat_domain::SETTLE_TIMEOUT_MILLIS),
+            deadline: now + Duration::from_millis(slat_platform_api::legacy::SETTLE_TIMEOUT_MILLIS),
         });
     }
 

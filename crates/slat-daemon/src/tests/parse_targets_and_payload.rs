@@ -8,9 +8,9 @@ use std::collections::HashMap;
 #[test]
 fn swap_outcome_payload_reports_success_rejection_and_no_neighbour_truthfully() {
     assert_eq!(
-        swap_outcome_payload(slat_domain::ContainerSwapOutcome::Swapped {
-            container_a: slat_domain::NodeId(11),
-            container_b: slat_domain::NodeId(12),
+        swap_outcome_payload(slat_platform_api::legacy::ContainerSwapOutcome::Swapped {
+            container_a: slat_platform_api::legacy::NodeId(11),
+            container_b: slat_platform_api::legacy::NodeId(12),
         }),
         json!({
             "status": "swapped",
@@ -19,14 +19,14 @@ fn swap_outcome_payload_reports_success_rejection_and_no_neighbour_truthfully() 
         })
     );
     assert_eq!(
-        swap_outcome_payload(slat_domain::ContainerSwapOutcome::Rejected(
-            slat_domain::ContainerSwapRejection::OverlappingSubtrees,
+        swap_outcome_payload(slat_platform_api::legacy::ContainerSwapOutcome::Rejected(
+            slat_platform_api::legacy::ContainerSwapRejection::OverlappingSubtrees,
         )),
         json!({"outcome": "overlappingSubtrees"})
     );
     assert_eq!(
-        swap_outcome_payload(slat_domain::ContainerSwapOutcome::Rejected(
-            slat_domain::ContainerSwapRejection::NoNeighbour,
+        swap_outcome_payload(slat_platform_api::legacy::ContainerSwapOutcome::Rejected(
+            slat_platform_api::legacy::ContainerSwapRejection::NoNeighbour,
         )),
         json!({"outcome": "noNeighbour"})
     );
@@ -39,18 +39,22 @@ fn space_and_display_parameter_names_are_distinct_and_validated() {
             Some(&HashMap::from([("direction".into(), "next".into())])),
             false
         ),
-        Some(slat_domain::SpaceTarget::Step(slat_domain::SpaceStep::Next))
+        Some(slat_platform_api::legacy::SpaceTarget::Step(
+            slat_platform_api::legacy::SpaceStep::Next
+        ))
     );
     assert_eq!(
         parse_space_target(
             Some(&HashMap::from([("spaceId".into(), "368".into())])),
             false
         ),
-        Some(slat_domain::SpaceTarget::Id(slat_domain::SpaceId(368)))
+        Some(slat_platform_api::legacy::SpaceTarget::Id(
+            slat_platform_api::legacy::SpaceId(368)
+        ))
     );
     assert_eq!(
         parse_space_target(Some(&HashMap::from([("index".into(), "2".into())])), false),
-        Some(slat_domain::SpaceTarget::Index(2))
+        Some(slat_platform_api::legacy::SpaceTarget::Index(2))
     );
     for invalid_index in ["0", "two", "-1", ""] {
         assert_eq!(
@@ -107,8 +111,8 @@ fn space_and_display_parameter_names_are_distinct_and_validated() {
             Some(&HashMap::from([("direction".into(), "right".into())])),
             false
         ),
-        Some(slat_domain::DisplayTarget::Direction(
-            slat_domain::FocusDirection::Right
+        Some(slat_platform_api::legacy::DisplayTarget::Direction(
+            slat_platform_api::legacy::FocusDirection::Right
         ))
     );
     assert_eq!(
@@ -119,9 +123,9 @@ fn space_and_display_parameter_names_are_distinct_and_validated() {
             )])),
             false
         ),
-        Some(slat_domain::DisplayTarget::Id(slat_domain::DisplayId(
-            "display-uuid".into()
-        )))
+        Some(slat_platform_api::legacy::DisplayTarget::Id(
+            slat_platform_api::legacy::DisplayId("display-uuid".into())
+        ))
     );
     assert_eq!(
         parse_display_target(
@@ -202,7 +206,7 @@ fn floating_move_params_require_exactly_two_finite_numbers() {
 
 #[test]
 fn space_lifecycle_parameters_default_and_validate_their_targets() {
-    use slat_domain::{DestroySpaceTarget, MoveSpaceTarget, SpaceId};
+    use slat_platform_api::legacy::{DestroySpaceTarget, MoveSpaceTarget, SpaceId};
     assert_eq!(
         parse_destroy_space_target(None),
         Some(DestroySpaceTarget::Current)

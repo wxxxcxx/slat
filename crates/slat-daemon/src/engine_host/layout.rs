@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::{LogicalWindowId, SpaceVisibility};
+use slat_platform_api::legacy::{LogicalWindowId, SpaceVisibility};
 
 /// Where the unified tiling layout entry reads window facts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ where
         let _ = self.apply_tiling_layout_for(
             &display,
             LayoutFactSource::Live,
-            slat_domain::PassOrigin::Command,
+            slat_platform_api::legacy::PassOrigin::Command,
             SpaceVisibility::Visible,
             &BTreeSet::new(),
         );
@@ -38,7 +38,7 @@ where
         let _ = self.apply_tiling_layout_for(
             &display,
             LayoutFactSource::Live,
-            slat_domain::PassOrigin::Swap,
+            slat_platform_api::legacy::PassOrigin::Swap,
             SpaceVisibility::Visible,
             &BTreeSet::new(),
         );
@@ -51,7 +51,7 @@ where
         let _ = self.apply_tiling_layout_for(
             &display,
             LayoutFactSource::Cached { interactive: true },
-            slat_domain::PassOrigin::Command,
+            slat_platform_api::legacy::PassOrigin::Command,
             SpaceVisibility::Visible,
             &BTreeSet::new(),
         );
@@ -62,7 +62,7 @@ where
         self.apply_tiling_layout_for(
             &display,
             LayoutFactSource::Cached { interactive: true },
-            slat_domain::PassOrigin::Command,
+            slat_platform_api::legacy::PassOrigin::Command,
             SpaceVisibility::Visible,
             &BTreeSet::new(),
         )
@@ -71,7 +71,7 @@ where
     pub(super) fn apply_layout_for(
         &mut self,
         display: &DisplayInfo,
-        origin: slat_domain::PassOrigin,
+        origin: slat_platform_api::legacy::PassOrigin,
     ) {
         let _ = self.apply_tiling_layout_for(
             display,
@@ -89,7 +89,7 @@ where
         &mut self,
         display: &DisplayInfo,
         source: LayoutFactSource,
-        origin: slat_domain::PassOrigin,
+        origin: slat_platform_api::legacy::PassOrigin,
         space_visibility: SpaceVisibility,
         write_through: &BTreeSet<LogicalWindowId>,
     ) -> Option<LayoutPassReport> {
@@ -105,10 +105,10 @@ where
 
     pub(in crate::engine_host) fn apply_tiling_layout_for_space(
         &mut self,
-        space: Option<slat_domain::SpaceId>,
+        space: Option<slat_platform_api::legacy::SpaceId>,
         display: &DisplayInfo,
         source: LayoutFactSource,
-        origin: slat_domain::PassOrigin,
+        origin: slat_platform_api::legacy::PassOrigin,
         space_visibility: SpaceVisibility,
         write_through: &BTreeSet<LogicalWindowId>,
     ) -> Option<LayoutPassReport> {
@@ -122,7 +122,7 @@ where
                 "layout pass deferred while the slot drag lift is live"
             };
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Notice,
+                slat_platform_api::legacy::DiagnosticLevel::Notice,
                 reason,
                 BTreeMap::new(),
                 BTreeMap::new(),
@@ -136,7 +136,7 @@ where
             }
             return None;
         }
-        let facts = slat_domain::PassFacts {
+        let facts = slat_platform_api::legacy::PassFacts {
             origin,
             space_visibility,
             screen_bounds: display.visible_frame,
@@ -169,7 +169,7 @@ where
                 {
                     Some((targets, config, memory)) => {
                         let mut standins = StandInPresenterBridge::new(&mut self.standins);
-                        slat_domain::apply_settled_targets_with_transitions(
+                        slat_platform_api::legacy::apply_settled_targets_with_transitions(
                             &targets,
                             &config,
                             facts,
@@ -194,7 +194,7 @@ where
                 match self.spaces.layout_pass_state(space, self.focus_owner()) {
                     Some((tree, memory)) => {
                         let mut standins = StandInPresenterBridge::new(&mut self.standins);
-                        slat_domain::apply_interactive_layout_with_presentation(
+                        slat_platform_api::legacy::apply_interactive_layout_with_presentation(
                             &tree,
                             facts,
                             &writer,
@@ -215,7 +215,7 @@ where
                 match self.spaces.layout_pass_state(space, self.focus_owner()) {
                     Some((tree, memory)) => {
                         let mut standins = StandInPresenterBridge::new(&mut self.standins);
-                        slat_domain::apply_interactive_layout_with_presentation(
+                        slat_platform_api::legacy::apply_interactive_layout_with_presentation(
                             &tree,
                             facts,
                             &writer,
@@ -260,7 +260,7 @@ where
         fields.insert("written".into(), written.to_string());
         fields.insert("begins".into(), begins.to_string());
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "probe interactive layout",
             fields,
             std::collections::BTreeMap::new(),

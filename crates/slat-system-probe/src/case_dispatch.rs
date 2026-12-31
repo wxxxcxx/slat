@@ -4,7 +4,7 @@ pub(crate) struct ProbeFixture<'a> {
     pub(crate) desktop: &'a SystemDesktop,
     pub(crate) marker: MainThreadMarker,
     pub(crate) window_ids: &'a [WindowId],
-    pub(crate) helper_pid: slat_domain::ProcessId,
+    pub(crate) helper_pid: slat_platform_api::legacy::ProcessId,
     pub(crate) root: &'a Path,
     pub(crate) events: &'a Rc<RefCell<Vec<SystemEvent>>>,
     pub(crate) pointer_events: &'a Arc<Mutex<Vec<PointerEvent>>>,
@@ -182,7 +182,7 @@ pub(crate) fn run_selected_case(
             // not a stand-in, even though SkyLight lists it as managed.
             let user_spaces = inventory
                 .iter()
-                .filter(|space| space.kind == slat_domain::SpaceType::UserDesktop)
+                .filter(|space| space.kind == slat_platform_api::legacy::SpaceType::UserDesktop)
                 .map(|space| space.id)
                 .collect::<Vec<_>>();
             if user_spaces.len() < 2 {

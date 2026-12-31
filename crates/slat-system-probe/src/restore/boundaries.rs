@@ -5,7 +5,7 @@ use crate::*;
 pub(crate) fn probe_restore_skip_boundaries(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-    helper_pid: slat_domain::ProcessId,
+    helper_pid: slat_platform_api::legacy::ProcessId,
     probe_root: &Path,
 ) -> Result<(), ProbeFailure> {
     let displays = desktop

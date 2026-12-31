@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_logical_to_surface;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The keyboard swap under the ADR-0044 2026-12-03 Amendment (item #138):
 /// both swapped windows' targets hold each window's own size limits, so the
@@ -186,7 +186,7 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
 
     // The reconcile that consumed the park's Dirty Mark: the stand-in Space
     // reconciler walks every presented stand-in, transition covers included.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     let presentations = standins.inner.presentations.borrow();
     assert_eq!(
@@ -267,7 +267,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
         ),
     );
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     let presentations = recording.presentations.borrow();
     assert_eq!(
@@ -357,7 +357,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
 
     // The reconcile that consumes the park's Dirty Mark exempts both animating
     // covers from rect convergence and says so once per window.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     let first_pass = exemptions();
     assert_eq!(
         first_pass.len(),
@@ -377,12 +377,15 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
             Some("the AppKit animation owns the animating cover's rect until landing"),
             "the exemption is filterable by reason"
         );
-        assert_eq!(event.level, slat_domain::DiagnosticLevel::Notice);
+        assert_eq!(
+            event.level,
+            slat_platform_api::legacy::DiagnosticLevel::Notice
+        );
     }
 
     // Still mid-transition: the exemption keeps repeating internally, but the
     // diagnostic does not flood a per-tick reconcile.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         exemptions().len(),
         2,
@@ -396,7 +399,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     host.drain_transition_completions();
     host.drain_transition_completions();
     assert!(host.presentation.is_idle());
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(exemptions().len(), 2, "the landing is not an exemption");
 
     // A second transition is a new episode: the same windows announce again.
@@ -411,7 +414,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
         let window_id = WindowId(index as u32 + 1);
         seed_stand_in_flight(&mut host, &writer, &mut standins, window_id, *from, *to);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         exemptions().len(),
         4,

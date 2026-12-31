@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn moving_a_window_to_a_hidden_space_keeps_focus_on_the_source_space() {
@@ -13,10 +13,15 @@ fn moving_a_window_to_a_hidden_space_keeps_focus_on_the_source_space() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
@@ -43,10 +48,15 @@ fn moving_a_window_submits_exactly_that_window_once() {
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(
         world.borrow().window_move_requests,
         vec![(vec![WindowId(1)], SpaceId(8))]
@@ -74,10 +84,15 @@ fn moving_a_window_into_a_nonempty_target_chain_appends_after_its_focus_without_
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![LogicalWindowId(2)]
@@ -106,10 +121,15 @@ fn moving_a_window_with_desktop_io_disabled_does_not_adopt_unrelated_windows() {
         .spaces
         .insert(WindowId(3), vec![SpaceId(7)]);
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(
         current_view(&host.spaces).spine_tree().all_window_ids(),
         vec![LogicalWindowId(2)]
@@ -131,10 +151,15 @@ fn moving_with_follow_switches_to_the_target_space_and_focuses_the_container() {
     host.note_focus_event(Some(WindowId(1)));
     let focused = host.focused_window_id().unwrap();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert_eq!(host.focused_window_id(), Some(focused));
     assert!(
@@ -160,10 +185,15 @@ fn following_a_moved_split_container_activates_a_descendant_window() {
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().activated.clear();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert!(
         world
             .borrow()
@@ -198,7 +228,7 @@ fn a_space_id_target_moves_a_window_after_readback() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))]
@@ -208,7 +238,7 @@ fn a_space_id_target_moves_a_window_after_readback() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)

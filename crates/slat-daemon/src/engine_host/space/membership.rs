@@ -18,10 +18,10 @@ where
     /// `may_begin=false` 4.2s after the close).
     pub(in crate::engine_host) fn reconcile_membership(
         &mut self,
-        current_space: slat_domain::SpaceId,
+        current_space: slat_platform_api::legacy::SpaceId,
         display: &DisplayInfo,
         inventory: &[DisplayInfo],
-        origin: slat_domain::PassOrigin,
+        origin: slat_platform_api::legacy::PassOrigin,
     ) -> Result<bool, String> {
         self.apply_window_rules(display);
         let current_windows =
@@ -149,7 +149,7 @@ where
                 let mut fields = BTreeMap::new();
                 fields.insert("window".into(), window_id.0.to_string());
                 self.diagnostics.report(DiagnosticEvent::new(
-                    slat_domain::DiagnosticLevel::Fault,
+                    slat_platform_api::legacy::DiagnosticLevel::Fault,
                     "window in tree is no longer open",
                     fields,
                     BTreeMap::new(),
@@ -220,7 +220,7 @@ where
             };
             match self.desktop.spaces_of_window(surface) {
                 Ok(Some(spaces))
-                    if slat_domain::visible_space_for_window(inventory, &spaces)
+                    if slat_platform_api::legacy::visible_space_for_window(inventory, &spaces)
                         == Some(current_space) => {}
                 // A window that left this Space joins the one Visible Space
                 // its live membership names, never `spaces.first()`: a Space
@@ -238,8 +238,9 @@ where
                         // read without AX facts keeps the old chain behaviour:
                         // ADR-0032 says a failed read is not a decision.
                         || (live.has_accessibility_facts() && !live.is_tiling_eligible());
-                    let target = slat_domain::visible_space_for_window(inventory, &spaces)
-                        .or_else(|| spaces.first().copied());
+                    let target =
+                        slat_platform_api::legacy::visible_space_for_window(inventory, &spaces)
+                            .or_else(|| spaces.first().copied());
                     if let Some(target_space) = target {
                         moves.push((window_id, target_space, was_floating));
                     }
@@ -296,7 +297,7 @@ where
             } else {
                 // The layout this window joins belongs to the display showing
                 // the target Space, not the one that just lost it (§2.3).
-                let bounds = slat_domain::owner_display(inventory, target_space)
+                let bounds = slat_platform_api::legacy::owner_display(inventory, target_space)
                     .map(|owner| owner.visible_frame)
                     .unwrap_or(display.visible_frame);
                 let target_focus = self
@@ -355,7 +356,7 @@ where
                 match self.desktop.spaces_of_window(surface) {
                     Ok(Some(spaces)) => {
                         let visible_target =
-                            slat_domain::visible_space_for_window(inventory, &spaces);
+                            slat_platform_api::legacy::visible_space_for_window(inventory, &spaces);
                         let belongs = match visible_target {
                             Some(target) => target == space,
                             // No Visible Space claims it, so an initialized
@@ -440,7 +441,8 @@ where
                 let Ok(Some(spaces)) = self.desktop.spaces_of_window(window.id) else {
                     continue;
                 };
-                let visible_target = slat_domain::visible_space_for_window(inventory, &spaces);
+                let visible_target =
+                    slat_platform_api::legacy::visible_space_for_window(inventory, &spaces);
                 for target_space in spaces.into_iter().filter(|space| {
                     initialized.contains(space)
                         && visible_target.is_none_or(|target| target == *space)
@@ -454,7 +456,7 @@ where
                         self.mark_background_space_dirty(target_space, inventory);
                         continue;
                     }
-                    let bounds = slat_domain::owner_display(inventory, target_space)
+                    let bounds = slat_platform_api::legacy::owner_display(inventory, target_space)
                         .map(|owner| owner.visible_frame)
                         .unwrap_or(display.visible_frame);
                     let target_focus = self

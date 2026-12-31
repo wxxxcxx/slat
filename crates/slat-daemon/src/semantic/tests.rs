@@ -4,7 +4,7 @@ use slat_core::{
     FocusDirection, LayoutRatioAction, LogicalWindowId, Point, ProcessId, Rect, SpaceId, SpaceInfo,
     SpaceType, WindowId, WindowLayer,
 };
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayInfo, InstantPresentation, LayoutConfig, LiveWindow, NativeAnim, StandIn,
     StandInContent, StandInPresenter, Window, WindowLimits,
 };
@@ -583,24 +583,37 @@ fn focus_raise_warp_and_focus_echo_suppression_via_semantic_pipeline() {
 
     // Unreadable live focus fails closed even for Focus commands.
     struct UnreadableFocusReader;
-    impl slat_domain::WindowReading for UnreadableFocusReader {
+    impl slat_platform_api::legacy::WindowReading for UnreadableFocusReader {
         fn windows(
             &self,
-            _: slat_domain::WindowFilterOptions,
+            _: slat_platform_api::legacy::WindowFilterOptions,
             _: Option<&DisplayId>,
-        ) -> Result<Vec<Window>, slat_domain::ReadError> {
+        ) -> Result<Vec<Window>, slat_platform_api::legacy::ReadError> {
             Ok(Vec::new())
         }
-        fn live_window(&self, _: WindowId) -> Result<Option<LiveWindow>, slat_domain::ReadError> {
+        fn live_window(
+            &self,
+            _: WindowId,
+        ) -> Result<Option<LiveWindow>, slat_platform_api::legacy::ReadError> {
             Ok(None)
         }
-        fn size_limits(&self, _: WindowId) -> Result<WindowLimits, slat_domain::ReadError> {
+        fn size_limits(
+            &self,
+            _: WindowId,
+        ) -> Result<WindowLimits, slat_platform_api::legacy::ReadError> {
             Ok(WindowLimits::unconstrained())
         }
-        fn focused_window(&self) -> Result<Option<LiveWindow>, slat_domain::ReadError> {
-            Err(slat_domain::ReadError::Platform("AX timeout".into()))
+        fn focused_window(
+            &self,
+        ) -> Result<Option<LiveWindow>, slat_platform_api::legacy::ReadError> {
+            Err(slat_platform_api::legacy::ReadError::Platform(
+                "AX timeout".into(),
+            ))
         }
-        fn window_ids_at(&self, _: Point) -> Result<Vec<WindowId>, slat_domain::ReadError> {
+        fn window_ids_at(
+            &self,
+            _: Point,
+        ) -> Result<Vec<WindowId>, slat_platform_api::legacy::ReadError> {
             Ok(Vec::new())
         }
     }

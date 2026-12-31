@@ -8,9 +8,11 @@
 use super::facts::ToastWindowFacts;
 use super::presenter::SyncPlan;
 use super::presenter::ToastRoutes;
-use crate::legacy::{DisplayId, PresentationWindowLevel, Rect, ToastWindowPresentationSpec};
 use crate::presentation;
 use objc2_app_kit::{NSFloatingWindowLevel, NSWindowCollectionBehavior};
+use slat_platform_api::legacy::{
+    DisplayId, PresentationWindowLevel, Rect, ToastWindowPresentationSpec,
+};
 
 fn display(id: &str) -> DisplayId {
     DisplayId(id.to_string())
@@ -63,7 +65,7 @@ fn the_toast_window_policy_resolves_to_all_four_collection_bits() {
 /// may paint over another application's full screen.
 #[test]
 fn the_interaction_overlay_does_not_join_the_full_screen_auxiliary_set() {
-    let overlay = crate::legacy::InteractionPresentationSpec::default();
+    let overlay = slat_platform_api::legacy::InteractionPresentationSpec::default();
     let behavior = presentation::behavior(overlay.collection_behavior);
     assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
     assert_eq!(
@@ -194,9 +196,9 @@ fn an_unsynced_display_is_registered_by_the_toast_itself() {
 /// the display: the window never re-picks a position of its own.
 #[test]
 fn the_toast_box_stays_the_visible_frames_top_centre() {
-    let spec = crate::legacy::ToastPresentationSpec {
-        position: crate::legacy::ToastPosition::TopCenter,
-        ..crate::legacy::ToastPresentationSpec::default()
+    let spec = slat_platform_api::legacy::ToastPresentationSpec {
+        position: slat_platform_api::legacy::ToastPosition::TopCenter,
+        ..slat_platform_api::legacy::ToastPresentationSpec::default()
     };
     let box_rect = spec.toast_rect(visible_frame());
     assert_eq!(
@@ -245,7 +247,7 @@ fn the_window_facts_report_every_appkit_bit_they_read() {
 
     // A window that joined only the current Space reports the missing bits.
     let current_space_only =
-        presentation::behavior(crate::legacy::PresentationCollectionBehavior {
+        presentation::behavior(slat_platform_api::legacy::PresentationCollectionBehavior {
             transient: true,
             ignores_cycle: true,
             can_join_all_spaces: false,

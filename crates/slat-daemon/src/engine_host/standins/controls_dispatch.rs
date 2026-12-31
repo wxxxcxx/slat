@@ -1,6 +1,8 @@
 use super::control_grace::{ControlFallback, PendingControlAction};
 use super::*;
-use slat_domain::{StandInControl, StandInControlAction, WindowWriteError, WriteIntent};
+use slat_platform_api::legacy::{
+    StandInControl, StandInControlAction, WindowWriteError, WriteIntent,
+};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -87,7 +89,7 @@ where
         );
         self.hide_standin_controls();
         self.report_control_action(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             window,
             control,
             "dispatch",
@@ -138,7 +140,7 @@ where
                 Ok(()) => {
                     self.schedule_control_fallback(window, true, now);
                     self.report_control_action(
-                        slat_domain::DiagnosticLevel::Notice,
+                        slat_platform_api::legacy::DiagnosticLevel::Notice,
                         window,
                         control,
                         "write",
@@ -172,7 +174,7 @@ where
             Ok(()) => {
                 self.schedule_control_fallback(window, true, now);
                 self.report_control_action(
-                    slat_domain::DiagnosticLevel::Notice,
+                    slat_platform_api::legacy::DiagnosticLevel::Notice,
                     window,
                     control,
                     "write",
@@ -224,7 +226,7 @@ where
 
     pub(super) fn report_control_press(&self, window: LogicalWindowId, control: StandInControl) {
         self.report_control_action(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             window,
             control,
             "press",
@@ -247,7 +249,7 @@ where
         fields.insert("outcome".into(), "failed".into());
         fields.insert("reason".into(), error.to_string());
         self.desktop_diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Error,
+            slat_platform_api::legacy::DiagnosticLevel::Error,
             "stand-in control write failed",
             fields,
             BTreeMap::new(),
@@ -256,7 +258,7 @@ where
 
     pub(super) fn report_control_action(
         &self,
-        level: slat_domain::DiagnosticLevel,
+        level: slat_platform_api::legacy::DiagnosticLevel,
         window: LogicalWindowId,
         control: StandInControl,
         action: &str,
@@ -284,10 +286,10 @@ where
 /// clamps to a larger minimum still starts its animation from the middle of
 /// what the user is looking at.
 pub(in crate::engine_host) fn centered_reveal(
-    standin: slat_domain::Rect,
-    size: slat_domain::Size,
-) -> slat_domain::Rect {
-    slat_domain::Rect::new(
+    standin: slat_platform_api::legacy::Rect,
+    size: slat_platform_api::legacy::Size,
+) -> slat_platform_api::legacy::Rect {
+    slat_platform_api::legacy::Rect::new(
         standin.origin.x + (standin.size.width - size.width) / 2.0,
         standin.origin.y + (standin.size.height - size.height) / 2.0,
         size.width,

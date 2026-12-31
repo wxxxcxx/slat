@@ -31,7 +31,9 @@ fn divider_host() -> (
 
 /// The one Split Divider of `drag_tree`, from the geometry the presenter last
 /// received, so a test judges what the platform was handed.
-fn delivered_divider(interaction: &RecordingInteraction) -> slat_domain::SplitHandlePlacement {
+fn delivered_divider(
+    interaction: &RecordingInteraction,
+) -> slat_platform_api::legacy::SplitHandlePlacement {
     latest_placements(&interaction.placements, SPACE)
         .into_iter()
         .next()
@@ -72,13 +74,13 @@ fn an_uncovered_divider_pixel_hovers_and_takes_the_resize_cursor() {
 
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover,
+        slat_platform_api::legacy::SplitDividerState::Hover,
         "the pointer is on a visible divider pixel"
     );
     assert_eq!(
         host.overlay_reveal
             .divider_state(&delivered_divider(&interaction)),
-        slat_domain::SplitDividerState::Hover
+        slat_platform_api::legacy::SplitDividerState::Hover
     );
     assert!(
         interaction
@@ -115,7 +117,7 @@ fn a_fully_covered_divider_never_reveals_and_keeps_the_arrow() {
 
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Idle,
+        slat_platform_api::legacy::SplitDividerState::Idle,
         "a pixel behind a normal window is not divider pixels"
     );
     assert_eq!(
@@ -169,7 +171,7 @@ fn only_the_uncovered_segment_of_a_partly_covered_divider_reveals() {
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Idle,
+        slat_platform_api::legacy::SplitDividerState::Idle,
         "the covered half is the window's pixels"
     );
 
@@ -180,7 +182,7 @@ fn only_the_uncovered_segment_of_a_partly_covered_divider_reveals() {
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover,
+        slat_platform_api::legacy::SplitDividerState::Hover,
         "the surviving segment still reveals"
     );
     assert!(
@@ -211,12 +213,12 @@ fn a_press_on_the_seam_paints_dragging_and_the_release_restores_hover() {
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover,
+        slat_platform_api::legacy::SplitDividerState::Hover,
         "the pointer already revealed the divider"
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -226,7 +228,7 @@ fn a_press_on_the_seam_paints_dragging_and_the_release_restores_hover() {
     );
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Dragging,
+        slat_platform_api::legacy::SplitDividerState::Dragging,
         "the pressed divider is painted as the dragged one"
     );
 
@@ -237,7 +239,7 @@ fn a_press_on_the_seam_paints_dragging_and_the_release_restores_hover() {
     assert!(!host.split_handle_drag.is_active());
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover,
+        slat_platform_api::legacy::SplitDividerState::Hover,
         "the release re-judges the pointer, still on the seam"
     );
 }
@@ -262,16 +264,16 @@ fn a_revealed_divider_returns_to_hover_after_a_press_and_release_on_the_same_pix
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover
+        slat_platform_api::legacy::SplitDividerState::Hover
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Dragging
+        slat_platform_api::legacy::SplitDividerState::Dragging
     );
 
     // No motion between the press and the release: the pointer is on exactly
@@ -287,7 +289,7 @@ fn a_revealed_divider_returns_to_hover_after_a_press_and_release_on_the_same_pix
     );
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover,
+        slat_platform_api::legacy::SplitDividerState::Hover,
         "the pointer never left the seam, so the line returns to Hover, not Idle"
     );
     assert!(
@@ -318,7 +320,7 @@ fn a_press_on_a_covered_divider_pixel_arms_nothing() {
     // Underlay is below normal windows and the click belongs to the window
     // above (ADR-0038).
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
         point,
     });
@@ -328,7 +330,7 @@ fn a_press_on_a_covered_divider_pixel_arms_nothing() {
     );
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Idle,
+        slat_platform_api::legacy::SplitDividerState::Idle,
         "the covered divider never paints Dragging"
     );
     assert!(
@@ -357,7 +359,7 @@ fn an_unreadable_stack_hides_every_divider_and_reports_once() {
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover
+        slat_platform_api::legacy::SplitDividerState::Hover
     );
 
     // The stack read is event-driven: a window fact is what asks for the next
@@ -370,7 +372,7 @@ fn an_unreadable_stack_hides_every_divider_and_reports_once() {
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Idle,
+        slat_platform_api::legacy::SplitDividerState::Idle,
         "an unreadable stack fails closed"
     );
     host.overlay_reveal.mark_stack_dirty();
@@ -410,7 +412,7 @@ fn a_missed_mouse_moved_still_hides_the_divider_when_the_tick_reads_the_pointer(
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover
+        slat_platform_api::legacy::SplitDividerState::Hover
     );
 
     // The pointer left the seam, but no MouseMoved reached the daemon: only
@@ -420,14 +422,14 @@ fn a_missed_mouse_moved_still_hides_the_divider_when_the_tick_reads_the_pointer(
     host.advance_overlay_reveal(start);
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Hover,
+        slat_platform_api::legacy::SplitDividerState::Hover,
         "the exit is debounced, not instant"
     );
 
     host.advance_overlay_reveal(start + Duration::from_millis(120));
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Idle,
+        slat_platform_api::legacy::SplitDividerState::Idle,
         "the tick's pointer read starts and finishes the exit on its own"
     );
 }
@@ -449,13 +451,13 @@ fn a_release_outside_the_seam_drops_the_dragging_line_to_idle() {
         point,
     });
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Dragging
+        slat_platform_api::legacy::SplitDividerState::Dragging
     );
 
     let outside = Point::new(point.x, handle.origin.y - 100.0);
@@ -470,7 +472,7 @@ fn a_release_outside_the_seam_drops_the_dragging_line_to_idle() {
     );
     assert_eq!(
         delivered_divider(&interaction).state,
-        slat_domain::SplitDividerState::Idle,
+        slat_platform_api::legacy::SplitDividerState::Idle,
         "a release away from the seam retracts the line"
     );
 }

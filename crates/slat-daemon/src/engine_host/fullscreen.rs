@@ -5,7 +5,7 @@
 //! layout, and they never touch a Space's Monocle flag.
 
 use super::*;
-use slat_domain::{FullscreenOutcome, LiveWindow, SurfaceId};
+use slat_platform_api::legacy::{FullscreenOutcome, LiveWindow, SurfaceId};
 
 fn result(outcome: FullscreenOutcome) -> EngineCommandResult {
     EngineCommandResult::Fullscreen { outcome }

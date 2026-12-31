@@ -4,10 +4,10 @@ use super::support::legacy_surface_to_logical;
 use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, screenshot,
 };
-use crate::legacy::{
+use slat_platform_api::ParkingSuppressionOwner;
+use slat_platform_api::legacy::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
 };
-use slat_platform_api::ParkingSuppressionOwner;
 use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use std::cell::RefCell;
 use std::collections::BTreeSet;

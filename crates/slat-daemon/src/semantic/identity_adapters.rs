@@ -3,7 +3,7 @@
 
 use crate::identity::WindowIdentityRegistry;
 use slat_core::{DisplayId, LogicalWindowId, Point, Rect, WindowId};
-use slat_domain::{
+use slat_platform_api::legacy::{
     LiveWindow, ReadError, WindowFilterOptions, WindowLimits, WindowReading, WindowWriteError,
     WindowWriting, WriteIntent,
 };
@@ -25,7 +25,7 @@ impl WindowReading for IdentityWindowReader<'_> {
         &self,
         filter: WindowFilterOptions,
         display: Option<&DisplayId>,
-    ) -> Result<Vec<slat_domain::Window>, ReadError> {
+    ) -> Result<Vec<slat_platform_api::legacy::Window>, ReadError> {
         self.desktop.windows(filter, display)
     }
 

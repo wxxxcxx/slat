@@ -1,7 +1,7 @@
 //! Two-display sync: replugging, owner frames, rebuilds and rule display fallback.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn replugging_a_display_only_rereads_facts_and_restores_nothing() {
@@ -74,7 +74,7 @@ fn a_vanished_space_keeps_its_known_state_and_index_switches_diagnose_the_focus_
     );
     let reported = diagnostics.0.borrow().len();
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Index(4)),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Index(4)),
         SpaceSwitchCommandOutcome::Failed
     );
     let events = diagnostics.0.borrow();
@@ -111,7 +111,7 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -138,7 +138,10 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     assert!(host.spaces.maximize_for_space(SpaceId(7)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "the exited maximize restores its parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
     );

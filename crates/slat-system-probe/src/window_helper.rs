@@ -352,7 +352,7 @@ pub(crate) fn install_helper_visibility_signals(
 }
 
 pub(crate) fn wait_for_ax_window_id(
-    pid: slat_domain::ProcessId,
+    pid: slat_platform_api::legacy::ProcessId,
     window_id: WindowId,
 ) -> Result<bool, ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(2);

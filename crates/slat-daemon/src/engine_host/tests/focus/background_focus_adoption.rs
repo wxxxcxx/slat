@@ -33,7 +33,7 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
             .and_then(|entry| entry.as_ref())
             .is_some_and(|surfaces| surfaces
                 .iter()
-                .any(|surface| surface.state == slat_domain::BackdropState::Focused)),
+                .any(|surface| surface.state == slat_platform_api::legacy::BackdropState::Focused)),
         "adopting the background focus keeps the resident focused border on the live tiled window"
     );
 }

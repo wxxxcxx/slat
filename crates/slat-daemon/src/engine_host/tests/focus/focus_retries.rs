@@ -63,10 +63,10 @@ fn repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once() {
             .count()
     };
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(count(&diagnostics), 1, "the invisible focus is diagnosed");
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         1,

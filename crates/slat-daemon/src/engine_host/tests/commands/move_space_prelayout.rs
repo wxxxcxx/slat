@@ -3,7 +3,7 @@
 
 use super::super::frame_animator::frame_config;
 use super::super::*;
-use slat_domain::{LogicalWindowId, Reach, SpaceId, WriteKind};
+use slat_platform_api::legacy::{LogicalWindowId, Reach, SpaceId, WriteKind};
 
 fn animated_command_host(
     standins: RecordingEngineStandIns,
@@ -33,10 +33,15 @@ fn moving_to_a_background_space_animates_source_and_prelayouts_target_next_tick(
     let _ = host.scheduler.take_for_tick();
     diagnostics.0.borrow_mut().clear();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert!(
         diagnostics
             .0
@@ -137,10 +142,15 @@ fn moving_a_proxied_window_reuses_its_standin_without_retire() {
     standins.space_move_calls.borrow_mut().clear();
     standins.events.borrow_mut().clear();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(
         standins.space_move_calls.borrow().as_slice(),
         &[(LogicalWindowId(1), SpaceId(8))],
@@ -164,10 +174,15 @@ fn failed_direct_standin_move_falls_back_to_retire_and_pending_rebuild() {
     standins.space_move_calls.borrow_mut().clear();
     standins.events.borrow_mut().clear();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(
         standins.space_move_calls.borrow().as_slice(),
         &[(LogicalWindowId(1), SpaceId(8))]
@@ -200,10 +215,15 @@ fn follow_move_switches_with_command_origin_animation() {
     let _ = host.scheduler.take_for_tick();
     diagnostics.0.borrow_mut().clear();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert!(
         diagnostics
@@ -235,10 +255,15 @@ fn follow_move_marks_vacated_source_space_dirty_and_reflows_remaining_window() {
         "window 2 starts sharing Space 7 with window 1"
     );
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert!(
         host.bg_pipeline.is_dirty(SpaceId(7)),
@@ -299,10 +324,15 @@ fn follow_move_animates_existing_window_on_target_space_to_make_room() {
     diagnostics.0.borrow_mut().clear();
     standins.stand_in_animations.borrow_mut().clear();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(8)));
     assert!(
         standins
@@ -334,10 +364,15 @@ fn background_move_seeds_pre_captured_facts_when_live_read_is_invalidated() {
     // `Unavailable("AX window snapshot was invalidated")` production returns.
     world.borrow_mut().fail_live_after_space_move = true;
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     let seeded = host
         .bg_pipeline
         .hydrated_facts(SpaceId(8), WindowId(1))
@@ -362,11 +397,14 @@ fn moved_window_without_ax_min_seeds_desktop_size_limits() {
         state.displays = vec![single_display_with_spaces(7, 8)];
         state.limits.insert(
             WindowId(1),
-            WindowLimits::from_sizes(Some(slat_domain::Size::new(626.0, 469.0)), None),
+            WindowLimits::from_sizes(
+                Some(slat_platform_api::legacy::Size::new(626.0, 469.0)),
+                None,
+            ),
         );
         state.off_space_facts.insert(
             (ProcessId(9), WindowId(1)),
-            slat_domain::OffSpaceWindowFacts {
+            slat_platform_api::legacy::OffSpaceWindowFacts {
                 role: Some("AXWindow".into()),
                 subrole: Some("AXStandardWindow".into()),
                 min_size: None,
@@ -386,17 +424,22 @@ fn moved_window_without_ax_min_seeds_desktop_size_limits() {
     world.borrow_mut().focused_now = Some(WindowId(1));
     let _ = host.scheduler.take_for_tick();
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     let seeded = host
         .bg_pipeline
         .hydrated_facts(SpaceId(8), WindowId(1))
         .expect("moved window facts are seeded into the target Space");
     assert_eq!(
         seeded.min_size,
-        Some(slat_domain::Size::new(626.0, 469.0)),
+        Some(slat_platform_api::legacy::Size::new(626.0, 469.0)),
         "missing AX min is filled from desktop SkyLight limits"
     );
 }

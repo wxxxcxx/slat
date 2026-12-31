@@ -24,7 +24,7 @@ pub(crate) enum ProbeFailure {
 }
 
 pub(crate) struct ProbeCleanup {
-    pub(crate) helper_pid: Option<slat_domain::ProcessId>,
+    pub(crate) helper_pid: Option<slat_platform_api::legacy::ProcessId>,
     pub(crate) root: std::path::PathBuf,
 }
 
@@ -72,14 +72,14 @@ pub(crate) fn persist_daemon_artifacts(root: &Path) {
     }
 }
 
-pub(crate) fn helper_pid_from_path(path: &Path) -> Option<slat_domain::ProcessId> {
+pub(crate) fn helper_pid_from_path(path: &Path) -> Option<slat_platform_api::legacy::ProcessId> {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| text.trim().parse::<i32>().ok())
-        .map(slat_domain::ProcessId)
+        .map(slat_platform_api::legacy::ProcessId)
 }
 
-pub(crate) fn kill_helper_for_root(pid: slat_domain::ProcessId, root: &Path) {
+pub(crate) fn kill_helper_for_root(pid: slat_platform_api::legacy::ProcessId, root: &Path) {
     let command = Command::new("/bin/ps")
         .args(["-p", &pid.0.to_string(), "-o", "command="])
         .output();
@@ -139,7 +139,7 @@ pub(crate) fn probe_environment(desktop: &SystemDesktop) -> Result<(), ProbeFail
         .map(|spaces| {
             spaces
                 .iter()
-                .filter(|space| space.kind == slat_domain::SpaceType::UserDesktop)
+                .filter(|space| space.kind == slat_platform_api::legacy::SpaceType::UserDesktop)
                 .count()
         })
         .unwrap_or_default();
@@ -152,7 +152,9 @@ pub(crate) fn probe_environment(desktop: &SystemDesktop) -> Result<(), ProbeFail
                 .map(|spaces| {
                     spaces
                         .iter()
-                        .filter(|space| space.kind == slat_domain::SpaceType::UserDesktop)
+                        .filter(|space| {
+                            space.kind == slat_platform_api::legacy::SpaceType::UserDesktop
+                        })
                         .count()
                 })
                 .unwrap_or_default();

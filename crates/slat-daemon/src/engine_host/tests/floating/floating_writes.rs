@@ -13,7 +13,7 @@ fn move_and_resize_use_the_focused_float_and_report_geometry_outcomes() {
     let after_move = world.borrow().frames[&id];
     assert_eq!(
         after_move.origin.x,
-        before.origin.x + slat_domain::MOVE_STEP
+        before.origin.x + slat_platform_api::legacy::MOVE_STEP
     );
     assert_eq!(after_move.origin.y, before.origin.y);
 
@@ -24,7 +24,7 @@ fn move_and_resize_use_the_focused_float_and_report_geometry_outcomes() {
     let after_resize = world.borrow().frames[&id];
     assert_eq!(
         after_resize.size.height,
-        after_move.size.height + slat_domain::RESIZE_STEP
+        after_move.size.height + slat_platform_api::legacy::RESIZE_STEP
     );
 }
 

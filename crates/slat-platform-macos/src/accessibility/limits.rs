@@ -1,5 +1,5 @@
 use super::element::AXWindowFacts;
-use crate::legacy::{ReadError, WindowLimits, WindowLimitsAvailability};
+use slat_platform_api::legacy::{ReadError, WindowLimits, WindowLimitsAvailability};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const AVAILABILITY_UNKNOWN: u8 = 0;

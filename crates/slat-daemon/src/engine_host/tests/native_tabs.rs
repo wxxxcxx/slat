@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::engine_host::EngineDesktop;
-use slat_domain::LogicalWindowId;
 use slat_engine::DirtyReason;
+use slat_platform_api::legacy::LogicalWindowId;
 use std::collections::BTreeSet;
 
 const TAB_HASH: u64 = 0xAA11;
@@ -264,7 +264,7 @@ fn monocle_survives_a_tab_switch_even_when_focus_arrives_first() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(host.spaces.maximize_target(), Some(logical));
@@ -409,7 +409,7 @@ fn ax_early_surface_folds_its_temporary_logical_slot_back_after_40ms() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 

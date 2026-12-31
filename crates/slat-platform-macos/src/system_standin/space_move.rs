@@ -1,6 +1,6 @@
 //! Zero-flash direct presentation on a non-active Space (ADR-0024 amendment).
 
-use crate::legacy::SpaceId;
+use slat_platform_api::legacy::SpaceId;
 
 /// The observable platform steps of the zero-flash creation sequence.
 pub(super) trait ZeroFlashOps {
@@ -33,7 +33,7 @@ pub(super) fn present_zero_flash<O: ZeroFlashOps>(ops: &mut O, target_space: Spa
 #[cfg(test)]
 mod tests {
     use super::{ZeroFlashOps, present_zero_flash};
-    use crate::legacy::SpaceId;
+    use slat_platform_api::legacy::SpaceId;
 
     #[derive(Default)]
     struct Fake {

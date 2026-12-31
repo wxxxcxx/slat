@@ -25,7 +25,7 @@ pub(crate) fn retry_ax_action(
     desktop: &impl FrameInventory,
     window_id: WindowId,
     label: &str,
-    perform: impl FnMut() -> Result<(), slat_domain::WindowWriteError>,
+    perform: impl FnMut() -> Result<(), slat_platform_api::legacy::WindowWriteError>,
 ) -> Result<(), ProbeFailure> {
     retry_ax_action_with(desktop, window_id, label, perform, || {
         pump_main_loop(AX_ACTION_INTERVAL)
@@ -38,14 +38,14 @@ pub(super) fn retry_ax_action_with(
     desktop: &impl FrameInventory,
     window_id: WindowId,
     label: &str,
-    mut perform: impl FnMut() -> Result<(), slat_domain::WindowWriteError>,
+    mut perform: impl FnMut() -> Result<(), slat_platform_api::legacy::WindowWriteError>,
     mut wait: impl FnMut(),
 ) -> Result<(), ProbeFailure> {
     let mut last = None;
     for attempt in 0..AX_ACTION_ATTEMPTS {
         match perform() {
             Ok(()) => return Ok(()),
-            Err(slat_domain::WindowWriteError::AccessibilityDenied) => {
+            Err(slat_platform_api::legacy::WindowWriteError::AccessibilityDenied) => {
                 return Err(ProbeFailure::Permission(format!(
                     "{label}: Accessibility permission is not granted"
                 )));
@@ -125,10 +125,13 @@ pub(crate) fn wait_for_settled_live_frame(
 }
 
 pub(crate) fn frame_matches(actual: Rect, expected: Rect) -> bool {
-    (actual.origin.x - expected.origin.x).abs() <= slat_domain::ORIGIN_TOLERANCE
-        && (actual.origin.y - expected.origin.y).abs() <= slat_domain::ORIGIN_TOLERANCE
-        && (actual.size.width - expected.size.width).abs() <= slat_domain::SIZE_TOLERANCE
-        && (actual.size.height - expected.size.height).abs() <= slat_domain::SIZE_TOLERANCE
+    (actual.origin.x - expected.origin.x).abs() <= slat_platform_api::legacy::ORIGIN_TOLERANCE
+        && (actual.origin.y - expected.origin.y).abs()
+            <= slat_platform_api::legacy::ORIGIN_TOLERANCE
+        && (actual.size.width - expected.size.width).abs()
+            <= slat_platform_api::legacy::SIZE_TOLERANCE
+        && (actual.size.height - expected.size.height).abs()
+            <= slat_platform_api::legacy::SIZE_TOLERANCE
 }
 
 /// Observe the live frame until `accept` holds, or the settle timeout expires.

@@ -4,11 +4,11 @@
 //! once the target Space is visible (ADR-0024 amendment).
 
 use super::host::{StandInHost, platform_window_number};
-use crate::legacy::{
-    DiagnosticLevel, StandInContent, StandInPresenter, rectangles_within_tolerance,
-};
 use slat_core::{LogicalWindowId, SpaceId, WindowId};
 use slat_platform_api::StandInSpaceFacts;
+use slat_platform_api::legacy::{
+    DiagnosticLevel, StandInContent, StandInPresenter, rectangles_within_tolerance,
+};
 pub(crate) use slat_platform_api::{SpaceReconcileOutcome, StandInSpaceRelocation};
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -41,7 +41,7 @@ mod tests;
 mod timing;
 
 use divider::DividerKey;
-use slat_domain::{SlotDragHandlePlacement, SpaceId, SplitHandlePlacement};
+use slat_platform_api::legacy::{SlotDragHandlePlacement, SpaceId, SplitHandlePlacement};
 
 pub(crate) use reveal::OverlayReveal;
 pub(crate) use stack::UNREADABLE_MESSAGE;

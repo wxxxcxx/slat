@@ -1,6 +1,6 @@
 use super::layout::{standin_control_band, standin_control_cluster, standin_control_plateau_size};
-use crate::legacy::StandInControlsPresentationSpec;
 use slat_core::{Rect, Size};
+use slat_platform_api::legacy::StandInControlsPresentationSpec;
 use slat_platform_api::{ControlAvailability, StandInControl};
 
 fn standin(x: f64, y: f64, width: f64, height: f64) -> Rect {

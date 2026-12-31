@@ -3,7 +3,7 @@
 
 use super::bg_worker::BgPlannedWrite;
 use crate::standin_host::BackgroundPresentationGate;
-use slat_domain::{
+use slat_platform_api::legacy::{
     Reach, Rect, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::cell::RefCell;

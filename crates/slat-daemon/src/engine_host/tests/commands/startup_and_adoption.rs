@@ -1,7 +1,7 @@
 //! Startup ordering, insertion and the first adoption of new windows.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The engine has no current Space while a display still shows an Owned Known
 /// Space: the active display reports no current Space, only Space 7 is
@@ -31,7 +31,7 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
     // targets differ, so the pass has real writes to issue.
     world.borrow_mut().frames.insert(WindowId(1), screen);
     world.borrow_mut().frames.insert(WindowId(2), screen);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.spaces.current_space(),
         Some(SpaceId(7)),
@@ -55,7 +55,7 @@ fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
     world.borrow_mut().events.borrow_mut().clear();
     world.borrow_mut().fail_live_window_for = Some(WindowId(1));
     host.scheduler.take_for_tick();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(
         host.layout_deferred(),
         "the empty-report path still marks a deferred write for retry"
@@ -178,7 +178,7 @@ fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
             slot: 0,
         }),
         EngineCommandResult::Inserted {
-            outcome: Err(slat_domain::WindowInsertError::UnknownWindow)
+            outcome: Err(slat_platform_api::legacy::WindowInsertError::UnknownWindow)
         }
     ));
     assert_eq!(
@@ -266,7 +266,7 @@ fn a_user_move_during_a_deferred_startup_adoption_wins() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Deferred)
@@ -281,7 +281,7 @@ fn a_user_move_during_a_deferred_startup_adoption_wins() {
         state.windows[0].is_minimized = false;
         state.windows[0].window.is_on_screen = true;
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),

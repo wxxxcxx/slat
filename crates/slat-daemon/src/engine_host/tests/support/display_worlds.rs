@@ -111,9 +111,14 @@ pub(crate) fn host_with_ax_focus_in_a_hidden_space() -> (
     world.borrow_mut().focused_window = Some(WindowId(2));
     host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_now = Some(WindowId(2));
-    let moved =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
-    assert_eq!(moved, slat_domain::ContainerMoveOutcome::Moved);
+    let moved = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
+    assert_eq!(
+        moved,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     // AX focus now lands on the window that lives in the hidden Space.
     world.borrow_mut().focused_window = Some(WindowId(2));
     host.note_focus_event(Some(WindowId(2)));

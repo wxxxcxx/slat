@@ -3,7 +3,7 @@ use super::tree_and_profiles::{tree_ratios, tree_window_ids};
 use crate::focus_floating_probes::live_frame;
 use crate::restore_probes::send_probe_rpc;
 use crate::*;
-use slat_domain::{
+use slat_platform_api::legacy::{
     ContainerId, ContainerNode, ContainerTree, InteractionPresentationSpec, LayoutConfig,
     SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
     WindowId, WindowTileState, evaluate_window_state_with_frame,
@@ -266,7 +266,7 @@ pub(super) fn slot_handle_placement_from_tree(
     SlotDragState::handle_placement(
         space,
         &tree,
-        slat_domain::FocusOwner::Tiling(focused),
+        slat_platform_api::legacy::FocusOwner::Tiling(focused),
         display.visible_frame,
         InteractionPresentationSpec::default(),
     )
@@ -284,7 +284,7 @@ pub(super) fn split_handle_placements_from_tree(
 ) -> Result<Vec<SplitHandlePlacement>, ProbeFailure> {
     let (_, tree) = container_tree_from_response(tree_response)?;
     let display = display_for_tree(desktop, &tree)?;
-    Ok(slat_domain::split_handle_placements(
+    Ok(slat_platform_api::legacy::split_handle_placements(
         &tree,
         display.visible_frame,
     ))
@@ -325,7 +325,7 @@ fn container_tree_from_response(
 fn display_for_tree(
     desktop: &SystemDesktop,
     tree: &ContainerTree,
-) -> Result<slat_domain::DisplayInfo, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::DisplayInfo, ProbeFailure> {
     let displays = desktop
         .displays()
         .map_err(|error| ProbeFailure::Failed(format!("Slot Drag displays: {error}")))?;

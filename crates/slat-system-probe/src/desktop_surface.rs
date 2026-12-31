@@ -1,12 +1,12 @@
 use crate::*;
 
 pub(crate) struct ProbeDesktopContext {
-    pub(crate) display: slat_domain::DisplayInfo,
+    pub(crate) display: slat_platform_api::legacy::DisplayInfo,
     /// The two facts only the AX snapshot carries. `None` when that generation
     /// never published (or published without them); `ax_unverified` says why.
-    pub(crate) limits: Option<slat_domain::WindowLimits>,
-    pub(crate) spaces: Vec<slat_domain::SpaceId>,
-    pub(crate) active_space: slat_domain::SpaceId,
+    pub(crate) limits: Option<slat_platform_api::legacy::WindowLimits>,
+    pub(crate) spaces: Vec<slat_platform_api::legacy::SpaceId>,
+    pub(crate) active_space: slat_platform_api::legacy::SpaceId,
     /// Why the AX-only half is missing. `None` means the title and the size
     /// limits were read and agreed with the helper contract.
     pub(crate) ax_unverified: Option<String>,
@@ -14,7 +14,7 @@ pub(crate) struct ProbeDesktopContext {
 
 pub(crate) fn active_display(
     desktop: &SystemDesktop,
-) -> Result<slat_domain::DisplayInfo, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::DisplayInfo, ProbeFailure> {
     let displays = desktop
         .displays()
         .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
@@ -29,9 +29,9 @@ pub(crate) fn active_display(
 /// Facts the WindowServer, SkyLight, and AppKit answer without an AX snapshot
 /// generation.
 pub(crate) struct ProbeDesktopSurface {
-    pub(crate) display: slat_domain::DisplayInfo,
-    pub(crate) spaces: Vec<slat_domain::SpaceId>,
-    pub(crate) active_space: slat_domain::SpaceId,
+    pub(crate) display: slat_platform_api::legacy::DisplayInfo,
+    pub(crate) spaces: Vec<slat_platform_api::legacy::SpaceId>,
+    pub(crate) active_space: slat_platform_api::legacy::SpaceId,
     pub(crate) helper_frame: Rect,
     /// The helper's WindowServer record, which names the owner pid the AX
     /// live reads below target.
@@ -65,7 +65,7 @@ pub(crate) fn verify_helper_window_identity(
             expected_id.0, window.pid.0, helper_pid.0
         )));
     }
-    if window.layer != slat_domain::WindowLayer::Normal {
+    if window.layer != slat_platform_api::legacy::WindowLayer::Normal {
         return Err(ProbeFailure::Failed(format!(
             "helper #{} reported layer {:?}, expected normal",
             expected_id.0, window.layer
@@ -252,7 +252,7 @@ pub(crate) fn unverified_reason(failure: ProbeFailure) -> Result<String, ProbeFa
 pub(crate) fn classify_live_window(
     expected_id: WindowId,
     helper_pid: ProcessId,
-    live: Result<slat_domain::LiveWindow, String>,
+    live: Result<slat_platform_api::legacy::LiveWindow, String>,
 ) -> AxFactVerdict<String> {
     match live {
         Ok(live) if live.window.pid != helper_pid => AxFactVerdict::Mismatch(format!(

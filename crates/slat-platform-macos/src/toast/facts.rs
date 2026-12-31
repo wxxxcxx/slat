@@ -9,8 +9,8 @@
 //! `can_join_all_spaces` and `full_screen_auxiliary` are explicit facts
 //! (`.scratch/toast-window/spec.md`).
 
-use crate::legacy::{DisplayId, Rect};
 use objc2_app_kit::NSWindowCollectionBehavior;
+use slat_platform_api::legacy::{DisplayId, Rect};
 
 /// What one resident Toast window currently is and holds.
 #[derive(Debug, Clone, PartialEq)]

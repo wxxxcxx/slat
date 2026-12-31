@@ -59,11 +59,11 @@ fn status_payload_exposes_engine_loop_metrics() {
         version: "0.3.0".into(),
         tiling_enabled: true,
         effective_tiling_enabled: false,
-        pause_reason: Some(slat_domain::PauseReason::StageManager),
+        pause_reason: Some(slat_platform_api::legacy::PauseReason::StageManager),
         tiled_count: 3,
         floating_count: 1,
-        focused_window_id: Some(slat_domain::WindowId(42)),
-        focus_display_id: Some(slat_domain::DisplayId("left".into())),
+        focused_window_id: Some(slat_platform_api::legacy::WindowId(42)),
+        focus_display_id: Some(slat_platform_api::legacy::DisplayId("left".into())),
         engine_loop,
         hotkey_tap: hotkey_tap_report(false),
     });
@@ -168,7 +168,7 @@ fn unknown_method_is_classified_before_the_busy_gate() {
 
 #[test]
 fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_and_quit() {
-    let reason = Some(slat_domain::PauseReason::StageManager);
+    let reason = Some(slat_platform_api::legacy::PauseReason::StageManager);
     for method in [
         RPCMethod::Reconcile,
         RPCMethod::Maximize,
@@ -190,7 +190,7 @@ fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_an
     ] {
         assert_eq!(
             rpc_admission(Some(method), false, reason),
-            RpcAdmission::Paused(slat_domain::PauseReason::StageManager),
+            RpcAdmission::Paused(slat_platform_api::legacy::PauseReason::StageManager),
             "{method:?}"
         );
     }
@@ -311,7 +311,7 @@ fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
 /// rather than panic or leak the press.
 #[test]
 fn hotkey_decisions_consume_every_action_even_when_the_engine_is_engaged() {
-    use slat_domain::HotkeyAction;
+    use slat_platform_api::legacy::HotkeyAction;
 
     // `None` is the engaged-engine value the callback produces on
     // `try_borrow` failure.

@@ -1,6 +1,6 @@
-use crate::legacy::{DisplayId, SpaceId};
 use libloading::Library;
 use objc2_core_foundation::CFString;
+use slat_platform_api::legacy::{DisplayId, SpaceId};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 

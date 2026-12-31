@@ -12,7 +12,9 @@ fn focus_display_missing_exact_id_fails_without_side_effects() {
     let writes = world.borrow().writes;
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Id(DisplayId("missing".into()))),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Id(DisplayId(
+            "missing".into()
+        ))),
         DisplayFocusOutcome::Failed
     );
     assert_eq!(host.spaces.current_space(), current_space);
@@ -43,7 +45,9 @@ fn focus_display_activates_the_target_window_without_moving_the_space() {
         .collect::<Vec<_>>();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
@@ -83,7 +87,9 @@ fn focus_display_on_an_empty_display_moves_only_the_pointer() {
     let switches_before = world.borrow().space_switch_requests.len();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     assert!(world.borrow().activated.is_empty());
@@ -114,7 +120,9 @@ fn focus_display_fails_when_the_target_space_is_unreadable() {
     let switches_before = world.borrow().space_switch_requests.len();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Failed
     );
     assert_eq!(host.spaces.current_space(), current_space);
@@ -192,7 +200,9 @@ fn focus_display_on_a_fullscreen_sibling_moves_only_the_pointer() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused,
         "pointer-only focus still reports `focused` (§3.4)"
     );

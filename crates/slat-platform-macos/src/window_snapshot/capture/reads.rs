@@ -1,9 +1,9 @@
 use super::generation::capture_with;
 use crate::accessibility::{self, AXWindowFacts};
 use crate::cg;
-use crate::legacy::{ProcessId, ReadError, WindowId};
 use crate::window_snapshot::budget::ApplicationResponsiveness;
 use crate::window_snapshot::types::{FocusedWindowSnapshot, WindowSnapshot};
+use slat_platform_api::legacy::{ProcessId, ReadError, WindowId};
 use std::time::Duration;
 use std::time::Instant;
 

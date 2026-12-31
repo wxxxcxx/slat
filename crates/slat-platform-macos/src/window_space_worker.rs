@@ -2,8 +2,8 @@ mod backend;
 mod macho;
 mod supervisor;
 
-use crate::legacy::{SpaceId, WindowId, WindowSpaceMoveOutcome};
 use backend::{PrepareFailure, prepare_dispatch};
+use slat_platform_api::legacy::{SpaceId, WindowId, WindowSpaceMoveOutcome};
 use slat_window_space_worker_protocol::{
     MAX_PROTOCOL_BYTES, WORKER_ARGUMENT, WorkerEvent, WorkerReply, WorkerRequest,
 };

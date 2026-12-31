@@ -16,8 +16,8 @@
 //! keyed by an id (the same shape the window observer's frontend registry
 //! uses).
 
-use crate::legacy::{FOCUS_CHANGE_DEBOUNCE, SystemEvent};
 use crate::tick::{MacosTickHub, TickTarget};
+use slat_platform_api::legacy::{FOCUS_CHANGE_DEBOUNCE, SystemEvent};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -215,7 +215,7 @@ fn drain_focus_source(source_id: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::legacy::WindowId;
+    use slat_platform_api::legacy::WindowId;
 
     #[test]
     fn one_pending_drain_covers_a_burst_of_notifications() {

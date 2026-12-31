@@ -1,5 +1,5 @@
 use super::types::{RefreshTarget, ResizeCompletion, SnapshotWorkerEvent};
-use crate::legacy::{
+use slat_platform_api::legacy::{
     Capture, CaptureFailure, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect,
     WindowId, WindowReading,
 };

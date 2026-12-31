@@ -2,7 +2,7 @@
 //! (including snapshot gate measurement) through `CoreMachine::apply_facts`.
 
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn live_reconcile_consumes_world_facts_binding_constraints_through_apply_facts() {

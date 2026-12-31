@@ -1,7 +1,7 @@
 //! AX focus reads that must not move the Visible Space or the backdrop.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
@@ -17,7 +17,7 @@ fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
     world.borrow_mut().backdrop_spaces.clear();
     let focus_before = host.focused_window_id();
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
@@ -41,9 +41,14 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     world.borrow_mut().focused_window = Some(WindowId(2));
     host.note_focus_event(Some(WindowId(2)));
     world.borrow_mut().focused_now = Some(WindowId(2));
-    let moved =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
-    assert_eq!(moved, slat_domain::ContainerMoveOutcome::Moved);
+    let moved = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
+    assert_eq!(
+        moved,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     // Space 7 keeps a different Focus Owner, so only the background fact could
     // drag the current Space to 8.
     host.note_focus_event(Some(WindowId(1)));
@@ -93,7 +98,7 @@ fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     world.borrow_mut().focused_now = Some(WindowId(1));
     world.borrow_mut().focused_window = Some(WindowId(2));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(

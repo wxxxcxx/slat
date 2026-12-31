@@ -20,7 +20,15 @@ pub(super) const RULES_MANAGED_TIMEOUT: Duration = Duration::from_secs(10);
 /// 1-based ordinal in that display's own list.
 fn rule_target_space(
     desktop: &SystemDesktop,
-) -> Result<(SpaceId, SpaceId, usize, slat_domain::DisplayInfo), ProbeFailure> {
+) -> Result<
+    (
+        SpaceId,
+        SpaceId,
+        usize,
+        slat_platform_api::legacy::DisplayInfo,
+    ),
+    ProbeFailure,
+> {
     let displays = desktop
         .displays()
         .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;

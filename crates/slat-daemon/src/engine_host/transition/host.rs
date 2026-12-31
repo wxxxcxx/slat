@@ -6,13 +6,13 @@ impl<D, W, G, S> EngineHost<D, W, G, S>
 where
     D: EngineDesktop,
     W: WindowWriting,
-    G: slat_domain::DiagnosticsReporting,
+    G: slat_platform_api::legacy::DiagnosticsReporting,
     S: crate::standin_host::StandInHostPort,
 {
     /// Hand queued park-path flights to the engine's frame timeline
     /// (ADR-0046 as amended by Item #155, ADR-0047 Amendment): takeoff places
     /// the cover, hands one AppKit animation to the platform and starts the
-    /// deadline on the same `now` and [`slat_domain::FrameAnimationSpec`] as
+    /// deadline on the same `now` and [`slat_platform_api::legacy::FrameAnimationSpec`] as
     /// the engine's stand-in timeline. A flight the engine cannot start (no
     /// cover window, or its frame conversion failed) drops its flight state
     /// with a diagnostic: waiting forever would hide the failure (engineering
@@ -255,7 +255,7 @@ where
         // never a place write at the visible proxy rect.
         let Some(landing) = interruption.landing else {
             self.standins
-                .set_mode(window_id, slat_domain::StandInMode::Resident);
+                .set_mode(window_id, slat_platform_api::legacy::StandInMode::Resident);
             let target = interruption.target;
             if !self.standins.set_stand_in_frame(window_id, target) {
                 let mut fields = BTreeMap::new();

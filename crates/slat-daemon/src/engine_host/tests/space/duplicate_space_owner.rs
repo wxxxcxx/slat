@@ -63,7 +63,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
     host.sync_visible_spaces(false);
 
     let active = world.borrow().displays[1].clone();
-    let expected = slat_domain::split_handle_placements(
+    let expected = slat_platform_api::legacy::split_handle_placements(
         &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     );
@@ -74,7 +74,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
     // that computed the difference from its own frame would publish a
     // different reachable set. Comparing the geometry alone would hide that,
     // so the comparison keeps the state and the reachable rectangles too.
-    let geometry = |placements: &[slat_domain::SplitHandlePlacement]| {
+    let geometry = |placements: &[slat_platform_api::legacy::SplitHandlePlacement]| {
         placements
             .iter()
             .map(|placement| {
@@ -90,7 +90,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
     // The occlusion difference the daemon stamps on top of the geometry: it is
     // computed against the owning display's frame, so the full placement — not
     // just the geometry — is what proves the wrong display did not compute it.
-    let reached = |placements: &[slat_domain::SplitHandlePlacement]| {
+    let reached = |placements: &[slat_platform_api::legacy::SplitHandlePlacement]| {
         placements
             .iter()
             .map(|placement| (placement.state, placement.visible_rects.clone()))
@@ -136,7 +136,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
 
     let handle = expected.first().expect("two windows expose a split handle");
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: Point::new(
             handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
@@ -170,7 +170,7 @@ fn a_duplicate_space_hits_handles_only_inside_the_active_owner_frame() {
     host.start();
 
     let active = world.borrow().displays[1].clone();
-    let owned = slat_domain::split_handle_placements(
+    let owned = slat_platform_api::legacy::split_handle_placements(
         &current_view(&host.spaces).spine_tree(),
         active.visible_frame,
     )
@@ -178,7 +178,7 @@ fn a_duplicate_space_hits_handles_only_inside_the_active_owner_frame() {
     .next()
     .expect("two tiled windows expose one split handle");
     let inactive_frame = world.borrow().displays[0].visible_frame;
-    let inactive_geometry = slat_domain::split_handle_placements(
+    let inactive_geometry = slat_platform_api::legacy::split_handle_placements(
         &current_view(&host.spaces).spine_tree(),
         inactive_frame,
     )
@@ -229,7 +229,10 @@ fn a_duplicate_space_moves_its_owner_when_the_active_display_switches_away() {
         .spaces
         .view(SpaceId(1))
         .map(|view| {
-            slat_domain::split_handle_placements(&view.spine_tree(), remaining.visible_frame)
+            slat_platform_api::legacy::split_handle_placements(
+                &view.spine_tree(),
+                remaining.visible_frame,
+            )
         })
         .unwrap_or_default();
     assert_eq!(

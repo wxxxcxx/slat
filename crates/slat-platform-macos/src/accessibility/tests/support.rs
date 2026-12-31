@@ -1,4 +1,6 @@
-use crate::legacy::{DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting};
+use slat_platform_api::legacy::{
+    DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+};
 use std::sync::{Arc, Mutex};
 
 /// Records every diagnostic a reporter was handed.

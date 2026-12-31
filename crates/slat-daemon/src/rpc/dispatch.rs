@@ -15,6 +15,7 @@ use crate::lifecycle::wiring::ProductionEngine;
 use serde_json::json;
 use slat_ipc::{EngineLoopStatus, RPCMethod, RPCRequest, RPCResponse};
 use slat_platform_api::HotkeyStartReport;
+use slat_platform_api::legacy as domain;
 use std::collections::HashMap;
 
 pub(crate) fn dispatch_value<A: PlatformAssembly>(
@@ -104,10 +105,10 @@ pub(crate) fn dispatch_value<A: PlatformAssembly>(
             Err(error) => RPCResponse::failure(request.id.clone(), error.to_string()),
         },
         RPCMethod::Toggle => {
-            let result = engine.execute(slat_domain::EngineCommand::Toggle);
+            let result = engine.execute(domain::EngineCommand::Toggle);
             let deferred = engine.layout_deferred();
             let response = match result {
-                slat_domain::EngineCommandResult::Toggled { tiling_enabled } => {
+                domain::EngineCommandResult::Toggled { tiling_enabled } => {
                     RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
                 }
                 _ => RPCResponse::failure(
@@ -118,13 +119,13 @@ pub(crate) fn dispatch_value<A: PlatformAssembly>(
             note_layout_deferral(response, deferred)
         }
         RPCMethod::Maximize => {
-            let result = engine.execute(slat_domain::EngineCommand::Maximize);
+            let result = engine.execute(domain::EngineCommand::Maximize);
             let deferred = engine.layout_deferred();
             let response = match result {
-                slat_domain::EngineCommandResult::Maximized { outcome } => {
+                domain::EngineCommandResult::Maximized { outcome } => {
                     RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
                 }
-                slat_domain::EngineCommandResult::Paused { reason } => RPCResponse::failure(
+                domain::EngineCommandResult::Paused { reason } => RPCResponse::failure(
                     request.id.clone(),
                     format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
                 ),
@@ -136,21 +137,19 @@ pub(crate) fn dispatch_value<A: PlatformAssembly>(
             note_layout_deferral(response, deferred)
         }
         RPCMethod::EnterFullscreen => {
-            dispatch_fullscreen::<A>(request, engine, slat_domain::EngineCommand::EnterFullscreen)
+            dispatch_fullscreen::<A>(request, engine, domain::EngineCommand::EnterFullscreen)
         }
         RPCMethod::ExitFullscreen => {
-            dispatch_fullscreen::<A>(request, engine, slat_domain::EngineCommand::ExitFullscreen)
+            dispatch_fullscreen::<A>(request, engine, domain::EngineCommand::ExitFullscreen)
         }
-        RPCMethod::ToggleFullscreen => dispatch_fullscreen::<A>(
-            request,
-            engine,
-            slat_domain::EngineCommand::ToggleFullscreen,
-        ),
+        RPCMethod::ToggleFullscreen => {
+            dispatch_fullscreen::<A>(request, engine, domain::EngineCommand::ToggleFullscreen)
+        }
         RPCMethod::CloseWindow => {
-            dispatch_window_action::<A>(request, engine, slat_domain::EngineCommand::CloseWindow)
+            dispatch_window_action::<A>(request, engine, domain::EngineCommand::CloseWindow)
         }
         RPCMethod::QuitApp => {
-            dispatch_window_action::<A>(request, engine, slat_domain::EngineCommand::QuitApp)
+            dispatch_window_action::<A>(request, engine, domain::EngineCommand::QuitApp)
         }
         RPCMethod::Layout => dispatch_layout::<A>(request, engine),
         RPCMethod::Focus => dispatch_focus::<A>(request, engine),
@@ -186,17 +185,15 @@ pub(crate) fn dispatch_value<A: PlatformAssembly>(
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
         }
         RPCMethod::ToggleFloating => {
-            let result = engine.execute(slat_domain::EngineCommand::ToggleFloating);
+            let result = engine.execute(domain::EngineCommand::ToggleFloating);
             let deferred = engine.layout_deferred();
             let response = match result {
-                slat_domain::EngineCommandResult::ToggledFloating { layer } => {
-                    RPCResponse::success(
-                        request.id.clone(),
-                        json!({
-                            "layer": layer.map(slat_domain::WindowClass::as_str).unwrap_or("none")
-                        }),
-                    )
-                }
+                domain::EngineCommandResult::ToggledFloating { layer } => RPCResponse::success(
+                    request.id.clone(),
+                    json!({
+                        "layer": layer.map(domain::WindowClass::as_str).unwrap_or("none")
+                    }),
+                ),
                 _ => RPCResponse::failure(
                     request.id.clone(),
                     "Toggle floating returned a non-layer result",
@@ -307,12 +304,9 @@ pub(crate) fn dispatch_value<A: PlatformAssembly>(
     }
 }
 
-pub(crate) fn fullscreen_response(
-    id: String,
-    result: slat_domain::EngineCommandResult,
-) -> RPCResponse {
+pub(crate) fn fullscreen_response(id: String, result: domain::EngineCommandResult) -> RPCResponse {
     match result {
-        slat_domain::EngineCommandResult::Fullscreen { outcome } => {
+        domain::EngineCommandResult::Fullscreen { outcome } => {
             RPCResponse::success(id, json!({"outcome": outcome.as_str()}))
         }
         _ => RPCResponse::failure(id, "Fullscreen command returned an unexpected result"),
@@ -322,20 +316,20 @@ pub(crate) fn fullscreen_response(
 fn dispatch_fullscreen<A: PlatformAssembly>(
     request: &RPCRequest,
     engine: &mut ProductionEngine<A>,
-    command: slat_domain::EngineCommand,
+    command: domain::EngineCommand,
 ) -> RPCResponse {
     fullscreen_response(request.id.clone(), engine.execute(command))
 }
 
 pub(crate) fn window_action_response(
     id: String,
-    result: slat_domain::EngineCommandResult,
+    result: domain::EngineCommandResult,
 ) -> RPCResponse {
     match result {
-        slat_domain::EngineCommandResult::CloseWindow { outcome } => {
+        domain::EngineCommandResult::CloseWindow { outcome } => {
             RPCResponse::success(id, json!({"outcome": outcome.as_str()}))
         }
-        slat_domain::EngineCommandResult::QuitApp { outcome } => {
+        domain::EngineCommandResult::QuitApp { outcome } => {
             RPCResponse::success(id, json!({"outcome": outcome.as_str()}))
         }
         _ => RPCResponse::failure(id, "Window action command returned an unexpected result"),
@@ -345,7 +339,7 @@ pub(crate) fn window_action_response(
 fn dispatch_window_action<A: PlatformAssembly>(
     request: &RPCRequest,
     engine: &mut ProductionEngine<A>,
-    command: slat_domain::EngineCommand,
+    command: domain::EngineCommand,
 ) -> RPCResponse {
     window_action_response(request.id.clone(), engine.execute(command))
 }
@@ -361,7 +355,7 @@ fn dispatch_layout<A: PlatformAssembly>(
         );
     };
     let command = match layout {
-        LayoutRequest::Swap(direction) => slat_domain::EngineCommand::Swap(direction),
+        LayoutRequest::Swap(direction) => domain::EngineCommand::Swap(direction),
         LayoutRequest::DirectionalHotkey(direction) => {
             let outcome = engine.execute_directional_hotkey(direction);
             let deferred = engine.layout_deferred();
@@ -377,29 +371,29 @@ fn dispatch_layout<A: PlatformAssembly>(
                     format!("window #{} is not a known logical window", window_id.0),
                 );
             };
-            slat_domain::EngineCommand::Insert {
+            domain::EngineCommand::Insert {
                 window_id: logical,
                 slot,
             }
         }
-        LayoutRequest::InsertFocused(edge) => slat_domain::EngineCommand::InsertFocused(edge),
+        LayoutRequest::InsertFocused(edge) => domain::EngineCommand::InsertFocused(edge),
         LayoutRequest::ProfileSet { slot, ratio } => {
-            slat_domain::EngineCommand::SetSlotProfileRatio { slot, ratio }
+            domain::EngineCommand::SetSlotProfileRatio { slot, ratio }
         }
-        LayoutRequest::Ratio(action) => slat_domain::EngineCommand::AdjustLayoutRatio(action),
-        LayoutRequest::ProfileReset => slat_domain::EngineCommand::ResetSlotProfile,
-        LayoutRequest::ProfileUndoReset => slat_domain::EngineCommand::UndoSlotProfileReset,
+        LayoutRequest::Ratio(action) => domain::EngineCommand::AdjustLayoutRatio(action),
+        LayoutRequest::ProfileReset => domain::EngineCommand::ResetSlotProfile,
+        LayoutRequest::ProfileUndoReset => domain::EngineCommand::UndoSlotProfileReset,
     };
     let result = engine.execute(command);
     let deferred = engine.layout_deferred();
     let response = match result {
-        slat_domain::EngineCommandResult::Swapped { outcome } => {
+        domain::EngineCommandResult::Swapped { outcome } => {
             RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
         }
-        slat_domain::EngineCommandResult::Inserted { outcome } => {
+        domain::EngineCommandResult::Inserted { outcome } => {
             RPCResponse::success(request.id.clone(), insert_outcome_payload(outcome))
         }
-        slat_domain::EngineCommandResult::SlotProfileEdited { outcome } => {
+        domain::EngineCommandResult::SlotProfileEdited { outcome } => {
             RPCResponse::success(request.id.clone(), profile_outcome_payload(outcome))
         }
         _ => RPCResponse::failure(request.id.clone(), "Layout returned an invalid result"),
@@ -417,17 +411,17 @@ fn dispatch_focus<A: PlatformAssembly>(
         .and_then(|params| params.get("direction"))
         .map(String::as_str)
         .unwrap_or("right");
-    let Some(command) = slat_domain::FocusCommand::parse(raw_direction) else {
+    let Some(command) = domain::FocusCommand::parse(raw_direction) else {
         return RPCResponse::failure(
             request.id.clone(),
             format!("Unknown focus direction '{raw_direction}'"),
         );
     };
-    match engine.execute(slat_domain::EngineCommand::Focus {
+    match engine.execute(domain::EngineCommand::Focus {
         command,
         floating_entry: None,
     }) {
-        slat_domain::EngineCommandResult::Focused { focused_window, .. } => RPCResponse::success(
+        domain::EngineCommandResult::Focused { focused_window, .. } => RPCResponse::success(
             request.id.clone(),
             json!({
                 "focusedWindow": focused_window
@@ -453,10 +447,10 @@ fn dispatch_swap<A: PlatformAssembly>(
         );
     };
     let command = match swap {
-        SwapRequest::Direction(direction) => slat_domain::EngineCommand::Swap(direction),
-        SwapRequest::WindowDirection(direction) => slat_domain::EngineCommand::Swap(direction),
+        SwapRequest::Direction(direction) => domain::EngineCommand::Swap(direction),
+        SwapRequest::WindowDirection(direction) => domain::EngineCommand::Swap(direction),
         SwapRequest::Containers(container_a, container_b) => {
-            slat_domain::EngineCommand::SwapContainers {
+            domain::EngineCommand::SwapContainers {
                 container_a,
                 container_b,
             }
@@ -465,7 +459,7 @@ fn dispatch_swap<A: PlatformAssembly>(
     let result = engine.execute(command);
     let deferred = engine.layout_deferred();
     let response = match result {
-        slat_domain::EngineCommandResult::Swapped { outcome } => {
+        domain::EngineCommandResult::Swapped { outcome } => {
             RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
         }
         _ => RPCResponse::failure(
@@ -479,12 +473,12 @@ fn dispatch_swap<A: PlatformAssembly>(
 fn parse_floating_direction(
     params: Option<&HashMap<String, String>>,
     action_label: &str,
-) -> Result<slat_domain::FocusDirection, String> {
+) -> Result<domain::FocusDirection, String> {
     let raw_direction = params
         .and_then(|params| params.get("direction"))
         .map(String::as_str)
         .unwrap_or("right");
-    slat_domain::FocusCommand::parse(raw_direction)
-        .and_then(slat_domain::FocusCommand::direction)
+    domain::FocusCommand::parse(raw_direction)
+        .and_then(domain::FocusCommand::direction)
         .ok_or_else(|| format!("Unknown {action_label} direction '{raw_direction}'"))
 }

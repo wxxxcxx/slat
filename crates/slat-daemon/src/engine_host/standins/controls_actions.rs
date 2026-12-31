@@ -1,8 +1,8 @@
 //! Engine-side control action confirmation, fallback and grace expiry.
 
 use super::*;
-use slat_domain::{StandInControlAction, WindowControlState};
 use slat_engine::DirtyReason;
+use slat_platform_api::legacy::{StandInControlAction, WindowControlState};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -119,7 +119,7 @@ where
                         continue;
                     }
                     Ok(_) => self.report_control_action(
-                        slat_domain::DiagnosticLevel::Notice,
+                        slat_platform_api::legacy::DiagnosticLevel::Notice,
                         window,
                         control,
                         "write",
@@ -127,7 +127,7 @@ where
                         "no matching window fact arrived inside the fallback window",
                     ),
                     Err(error) => self.report_control_action(
-                        slat_domain::DiagnosticLevel::Notice,
+                        slat_platform_api::legacy::DiagnosticLevel::Notice,
                         window,
                         control,
                         "write",
@@ -143,7 +143,7 @@ where
             };
             match result {
                 Ok(()) => self.report_control_action(
-                    slat_domain::DiagnosticLevel::Notice,
+                    slat_platform_api::legacy::DiagnosticLevel::Notice,
                     window,
                     control,
                     "press",
@@ -164,9 +164,11 @@ where
         for (window, action) in expired {
             self.control_grace.remove(window);
             let level = match action {
-                StandInControlAction::Fullscreen => slat_domain::DiagnosticLevel::Error,
+                StandInControlAction::Fullscreen => {
+                    slat_platform_api::legacy::DiagnosticLevel::Error
+                }
                 StandInControlAction::Close | StandInControlAction::Minimize => {
-                    slat_domain::DiagnosticLevel::Notice
+                    slat_platform_api::legacy::DiagnosticLevel::Notice
                 }
             };
             self.report_control_action(
@@ -219,7 +221,7 @@ where
 /// Whether one control action's target fact is already true.
 ///
 /// This is the engine-side confirmation: the window fact stream is the first
-/// source, and a direct [`slat_domain::WindowReading::control_state`] read at
+/// source, and a direct [`slat_platform_api::legacy::WindowReading::control_state`] read at
 /// the fallback deadline is the second. Close has no button fallback, so it
 /// never reaches here.
 fn control_is_settled(action: StandInControlAction, state: WindowControlState) -> bool {

@@ -3,7 +3,7 @@
 use super::super::*;
 use super::flight_and_landing::seed_two_flights;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Ticket 06 / ADR-0024: a transition cover is an ordinary stand-in to the
 /// existing Space reconciler. If the Slat-owned window ends up on the wrong
@@ -239,7 +239,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
             ratio: 0.2
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
         }
     ));
 
@@ -356,7 +356,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     assert!(matches!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
         }
     ));
 
@@ -461,7 +461,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
             ratio: 0.2
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
         }
     ));
     let writes = writer.writes().borrow().clone();
@@ -479,7 +479,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     assert!(matches!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
         }
     ));
     let writes = writer.writes().borrow().clone();
@@ -534,7 +534,7 @@ fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
     let start = scripted_first_handle_point(&host);
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -602,7 +602,7 @@ fn a_floating_move_keeps_the_application_animation_switch() {
 /// one Unpark at the endpoint and a hide-only dismiss.
 #[test]
 fn ticket_03_swap_parks_flys_transition_standins_and_unparks_once() {
-    use slat_domain::StandInMode;
+    use slat_platform_api::legacy::StandInMode;
     let scenario = scripted_scenario(&[1, 2]);
     let desktop = scenario.desktop.clone();
     let writer = scenario.writer.clone();
@@ -801,7 +801,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2), SpaceId(1)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.rule_ledgers
             .decisions
@@ -818,7 +818,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_ne!(
         host.rule_ledgers

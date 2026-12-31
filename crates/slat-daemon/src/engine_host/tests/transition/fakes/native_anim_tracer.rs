@@ -2,7 +2,7 @@
 
 use super::super::super::*;
 use crate::test_support_ids::legacy_logical_to_surface;
-use slat_domain::{LogicalWindowId, StandInMode};
+use slat_platform_api::legacy::{LogicalWindowId, StandInMode};
 
 /// Recording stand-ins with the stand-in timeline recordings.
 ///

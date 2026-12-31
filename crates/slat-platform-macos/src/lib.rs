@@ -16,8 +16,6 @@ mod input_shape;
 mod interaction_input;
 mod layers;
 mod learned_constraints;
-#[forbid(unsafe_code)]
-pub mod legacy;
 mod level_dispatch;
 mod overlay;
 mod platform;
@@ -116,14 +114,14 @@ pub fn run_window_space_worker_if_requested() -> Option<u8> {
 /// the resident bands and the Floating Overlay keeps the interactive members.
 /// The level split stays inside the implementation package.
 pub fn build_presenters(
-    backdrop_presentation: crate::legacy::BackdropPresentationSpec,
-    interaction_presentation: crate::legacy::InteractionPresentationSpec,
-    underlay_diagnostics: Box<dyn crate::legacy::DiagnosticsReporting>,
-    interaction_diagnostics: Box<dyn crate::legacy::DiagnosticsReporting>,
+    backdrop_presentation: slat_platform_api::legacy::BackdropPresentationSpec,
+    interaction_presentation: slat_platform_api::legacy::InteractionPresentationSpec,
+    underlay_diagnostics: Box<dyn slat_platform_api::legacy::DiagnosticsReporting>,
+    interaction_diagnostics: Box<dyn slat_platform_api::legacy::DiagnosticsReporting>,
 ) -> Result<
     (
-        Box<dyn crate::legacy::BackdropPresenting>,
-        Box<dyn crate::legacy::InteractionPresenting>,
+        Box<dyn slat_platform_api::legacy::BackdropPresenting>,
+        Box<dyn slat_platform_api::legacy::InteractionPresenting>,
     ),
     String,
 > {
@@ -138,10 +136,10 @@ pub fn build_presenters(
         backdrop_presentation,
         interaction_diagnostics,
     )?));
-    let interaction_port: Box<dyn crate::legacy::InteractionPresenting> = Box::new(
+    let interaction_port: Box<dyn slat_platform_api::legacy::InteractionPresenting> = Box::new(
         level_dispatch::SharedInteraction::new(Rc::clone(&band), Rc::clone(&interaction)),
     );
-    let backdrop: Box<dyn crate::legacy::BackdropPresenting> = Box::new(
+    let backdrop: Box<dyn slat_platform_api::legacy::BackdropPresenting> = Box::new(
         level_dispatch::LevelDispatchBackdrop::new(band, interaction, backdrop_presentation),
     );
     Ok((backdrop, interaction_port))

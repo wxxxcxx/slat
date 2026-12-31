@@ -25,7 +25,7 @@ where
     /// refused or unreadable write is still judged, and still retries.
     pub(in crate::engine_host) fn verify_maximize_exit_layout(
         &mut self,
-        report: &slat_domain::LayoutPassReport,
+        report: &slat_platform_api::legacy::LayoutPassReport,
         display: &DisplayInfo,
     ) {
         let mut rejected = false;
@@ -53,7 +53,9 @@ where
                 }
             })
             .map(|result| (result.window_id, result.transition.to))
-            .filter(|(_, frame)| slat_domain::frame_is_visible(*frame, &[display.visible_frame]))
+            .filter(|(_, frame)| {
+                slat_platform_api::legacy::frame_is_visible(*frame, &[display.visible_frame])
+            })
             .collect::<Vec<_>>();
         if rejected {
             // The exit plan did not land: the app refused a geometry the plan
@@ -78,8 +80,9 @@ where
                         .is_some_and(|surface| window.id == surface)
                 })
                 .and_then(|window| window.cg_bounds);
-            if !actual.is_some_and(|actual| slat_domain::rectangles_within_tolerance(frame, actual))
-            {
+            if !actual.is_some_and(|actual| {
+                slat_platform_api::legacy::rectangles_within_tolerance(frame, actual)
+            }) {
                 self.retry_exit_layout();
                 return;
             }
@@ -122,7 +125,7 @@ where
     /// exits may target a display that just disappeared.
     pub(in crate::engine_host) fn exit_maximize_in_space(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
     ) -> MaximizeExitAttempt {
         self.exit_maximize_in_space_with_focus(space, true)
     }
@@ -134,7 +137,7 @@ where
     /// there would take the focus back from the window the user just chose.
     pub(in crate::engine_host) fn exit_maximize_in_space_with_focus(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         restore_focus: bool,
     ) -> MaximizeExitAttempt {
         let (display, space_visible) = match self.desktop.displays() {
@@ -245,7 +248,10 @@ where
     /// container geometry the maximized window covers (ADR-0023, ADR-0029).
     /// The state is per Known Space, so other Spaces and displays keep their
     /// own presentation.
-    pub(in crate::engine_host) fn space_is_maximizing(&self, space: slat_domain::SpaceId) -> bool {
+    pub(in crate::engine_host) fn space_is_maximizing(
+        &self,
+        space: slat_platform_api::legacy::SpaceId,
+    ) -> bool {
         self.spaces.maximize_for_space(space).is_some()
     }
 }

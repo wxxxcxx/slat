@@ -24,7 +24,7 @@ pub(crate) use objc2_core_graphics::{
 pub(crate) use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString,
 };
-pub(crate) use slat_domain::{
+pub(crate) use slat_platform_api::legacy::{
     BackdropPresentationSpec, BackdropPresenting, BackdropState, Capture, DiagnosticEvent,
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult,
     EngineFacts, FloatingGeometry, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction,

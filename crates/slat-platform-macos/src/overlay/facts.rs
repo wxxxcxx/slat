@@ -1,5 +1,5 @@
 use crate::cg;
-use crate::legacy::{BackdropState, BackdropSurfaceKey, Rect, SpaceId, WindowId};
+use slat_platform_api::legacy::{BackdropState, BackdropSurfaceKey, Rect, SpaceId, WindowId};
 
 /// One decoration layer the overlay currently draws.
 #[derive(Debug, Clone, Copy, PartialEq)]

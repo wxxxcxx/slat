@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn the_settled_pass_after_a_fast_path_write_does_not_write_the_window_again() {
@@ -204,12 +204,12 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
         host.spaces.move_container_to_space(
             SpaceId(7),
             SpaceId(8),
-            slat_domain::ContainerId::floating(LogicalWindowId(9)),
+            slat_platform_api::legacy::ContainerId::floating(LogicalWindowId(9)),
             Rect::new(1000.0, 25.0, 1000.0, 800.0),
             false,
             FocusOwner::None,
         ),
-        slat_domain::ContainerSpaceMoveOutcome::Moved
+        slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved
     );
 
     let _ = host.request_reconcile();

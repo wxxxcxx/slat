@@ -3,14 +3,14 @@ use super::helpers::standin_effect_state;
 use super::helpers::{badge_owner_pid, configure_effect_layer, resized_child_frames};
 use super::picture::SnapshotPictureCache;
 use super::types::{FrameTimelineTargets, SNAPSHOT_IMAGE_SCALING};
-use crate::legacy::{
-    PresentationState, ProcessId, ReadError, Rect, RgbaPixels, StandInContent, StandInMode,
-    StandInPresentationSpec, WindowId, WindowScreenshot,
-};
 use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
 use objc2_app_kit::{NSImageScaling, NSVisualEffectState, NSWindowAnimationBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
+use slat_platform_api::legacy::{
+    PresentationState, ProcessId, ReadError, Rect, RgbaPixels, StandInContent, StandInMode,
+    StandInPresentationSpec, WindowId, WindowScreenshot,
+};
 
 fn assert_rect(actual: NSRect, expected: NSRect) {
     assert_rect_close(actual, expected, f64::EPSILON);
@@ -308,7 +308,7 @@ fn picture_cache_wraps_predecoded_rgba_without_png_bytes() {
 
 #[test]
 fn resident_chrome_layers_render_dim_veil_and_top_right_badge() {
-    use crate::legacy::{Size, StandInResidentChromeSpec};
+    use slat_platform_api::legacy::{Size, StandInResidentChromeSpec};
     let host = CALayer::new();
     let spec = StandInResidentChromeSpec::default();
     let mut chrome = ResidentChromeLayers::new(spec, &host);
@@ -375,7 +375,7 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
     );
     assert_eq!(
         StandInPresentationSpec::default().fade_duration_ms,
-        crate::legacy::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
         "snapshot cross-fade defaults to the same duration as stand-in restore fade-out"
     );
     assert!(

@@ -9,7 +9,7 @@ use super::bg_settle::BgLayoutSettleRetries;
 use super::bg_worker::{
     BackgroundSpaceWorker, BgHydrateRequest, BgLayoutWriteRequest, BgSpaceEvent, NoopBgSpaceWorker,
 };
-use slat_domain::{OffSpaceWindowFacts, ProcessId, Rect, SpaceId, WindowId};
+use slat_platform_api::legacy::{OffSpaceWindowFacts, ProcessId, Rect, SpaceId, WindowId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 

@@ -1,4 +1,4 @@
-use crate::legacy::{
+use slat_platform_api::legacy::{
     BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect,
 };
 use std::collections::BTreeMap;

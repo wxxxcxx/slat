@@ -16,7 +16,7 @@ const LAYOUT_USAGE: &str = "Usage:
 pub(crate) fn parse_profile_ratio(raw: &str) -> Option<f64> {
     raw.parse::<f64>()
         .ok()
-        .filter(|ratio| slat_domain::SlotProfile::is_valid_ratio(*ratio))
+        .filter(|ratio| slat_platform_api::legacy::SlotProfile::is_valid_ratio(*ratio))
 }
 
 pub(crate) fn layout(command: LayoutCommand) -> i32 {
@@ -24,8 +24,8 @@ pub(crate) fn layout(command: LayoutCommand) -> i32 {
     let mut echo = String::new();
     let operation = match command {
         LayoutCommand::Swap(LayoutDirectionArgs { direction }) => {
-            let Some(direction) = slat_domain::FocusCommand::parse(&direction)
-                .and_then(slat_domain::FocusCommand::direction)
+            let Some(direction) = slat_platform_api::legacy::FocusCommand::parse(&direction)
+                .and_then(slat_platform_api::legacy::FocusCommand::direction)
             else {
                 eprintln!("{LAYOUT_USAGE}");
                 return 1;

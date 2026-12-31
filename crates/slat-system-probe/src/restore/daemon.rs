@@ -4,8 +4,8 @@ use crate::*;
 pub(crate) struct ProbeDiagnostics(pub(crate) Rc<RefCell<Vec<DiagnosticEvent>>>);
 
 impl DiagnosticsReporting for ProbeDiagnostics {
-    fn is_enabled(&self, level: slat_domain::DiagnosticLevel) -> bool {
-        level != slat_domain::DiagnosticLevel::Debug
+    fn is_enabled(&self, level: slat_platform_api::legacy::DiagnosticLevel) -> bool {
+        level != slat_platform_api::legacy::DiagnosticLevel::Debug
     }
 
     fn report(&self, event: DiagnosticEvent) {
@@ -42,7 +42,7 @@ pub(crate) fn spawn_probe_daemon_with_windows(
 pub(crate) fn spawn_rule_probe_daemon(
     daemon: &Path,
     window_ids: &[WindowId],
-    helper_pid: slat_domain::ProcessId,
+    helper_pid: slat_platform_api::legacy::ProcessId,
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
@@ -91,7 +91,7 @@ fn spawn_probe_daemon(
     socket: &Path,
     focus_display_probe: bool,
     engine_loop_stall_milliseconds: Option<u64>,
-    helper_pid: Option<slat_domain::ProcessId>,
+    helper_pid: Option<slat_platform_api::legacy::ProcessId>,
 ) -> Result<Child, ProbeFailure> {
     let output = std::fs::File::create(root.join("daemon.out"))
         .map_err(|error| format!("create daemon output: {error}"))?;

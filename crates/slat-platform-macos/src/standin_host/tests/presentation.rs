@@ -3,11 +3,11 @@ use super::support::{
     Presenter, RecordingDiagnostics, RecordingWriter, Runtime, managed, managed_with_diagnostics,
     screenshot,
 };
-use crate::legacy::{
+use slat_platform_api::SnapshotWorkerEvent;
+use slat_platform_api::legacy::{
     DiagnosticLevel, Rect, Size, SnapshotTarget, StandInContent, StandInControl,
     StandInControlState, StandInControlsPresentation, StandInMode, StandInPresenter, WindowId,
 };
-use slat_platform_api::SnapshotWorkerEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
 

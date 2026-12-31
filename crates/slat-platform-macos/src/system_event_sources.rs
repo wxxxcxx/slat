@@ -1,9 +1,5 @@
 //! AppKit/NSWorkspace notifications that represent system-wide fact changes.
 
-use crate::legacy::{
-    DiagnosticsReporting, KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin,
-    ProcessId, SystemEvent, SystemEventObserving,
-};
 use crate::system_focus_source::FocusChangeSource;
 use crate::system_handover_events::{HandoverEventRelay, NoopDiagnostics};
 use block2::RcBlock;
@@ -19,6 +15,10 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::CGEvent;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint};
+use slat_platform_api::legacy::{
+    DiagnosticsReporting, KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin,
+    ProcessId, SystemEvent, SystemEventObserving,
+};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -358,7 +358,10 @@ fn dispatch_pointer_event(
     }
 }
 
-fn pointer_event_location(event: &NSEvent, origin: PointerOrigin) -> Option<crate::legacy::Point> {
+fn pointer_event_location(
+    event: &NSEvent,
+    origin: PointerOrigin,
+) -> Option<slat_platform_api::legacy::Point> {
     if let Some(event) = event.CGEvent() {
         let location = CGEvent::location(Some(&event));
         return finite_point(location.x, location.y);
@@ -382,7 +385,7 @@ fn engine_event_point(
     location: NSPoint,
     window_origin: Option<NSPoint>,
     flip_height: f64,
-) -> Option<crate::legacy::Point> {
+) -> Option<slat_platform_api::legacy::Point> {
     if !location.x.is_finite()
         || !location.y.is_finite()
         || !flip_height.is_finite()
@@ -394,8 +397,8 @@ fn engine_event_point(
     finite_point(location.x + origin.x, flip_height - (location.y + origin.y))
 }
 
-fn finite_point(x: f64, y: f64) -> Option<crate::legacy::Point> {
-    (x.is_finite() && y.is_finite()).then_some(crate::legacy::Point::new(x, y))
+fn finite_point(x: f64, y: f64) -> Option<slat_platform_api::legacy::Point> {
+    (x.is_finite() && y.is_finite()).then_some(slat_platform_api::legacy::Point::new(x, y))
 }
 
 fn key_modifiers(flags: NSEventModifierFlags) -> KeyModifiers {
@@ -449,8 +452,8 @@ const _: Option<fn(SystemEvent)> = None;
 #[cfg(test)]
 mod tests {
     use super::engine_event_point;
-    use crate::legacy::Point;
     use objc2_foundation::NSPoint;
+    use slat_platform_api::legacy::Point;
 
     #[test]
     fn ns_event_point_uses_event_time_location_and_flips_to_engine_coordinates() {

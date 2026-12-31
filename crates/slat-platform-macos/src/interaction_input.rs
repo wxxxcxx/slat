@@ -7,13 +7,13 @@
 //! The shape lives in shared state because the content view's mouse handlers
 //! must update it without borrowing the presenter that owns the panel.
 
-use crate::legacy::Rect;
 use objc2::{
     ClassType, DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::{Allocated, Retained},
 };
 use objc2_app_kit::{NSEvent, NSView};
 use objc2_foundation::NSRect;
+use slat_platform_api::legacy::Rect;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;

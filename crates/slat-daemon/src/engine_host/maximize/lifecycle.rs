@@ -34,7 +34,7 @@ where
 {
     pub(in crate::engine_host) fn apply_maximize_layout_in_space(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         display: &DisplayInfo,
     ) {
         let report = self.apply_maximize_layout_deferred(space, display);
@@ -43,7 +43,7 @@ where
 
     pub(in crate::engine_host) fn apply_maximize_layout_deferred(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         display: &DisplayInfo,
     ) -> LayoutPassReport {
         self.settle_pending_maximize_standins();
@@ -76,7 +76,7 @@ where
     /// arms its own exemption from its own clock.
     pub(in crate::engine_host) fn finish_transient_maximize_pass_deferred(
         &mut self,
-        _space: slat_domain::SpaceId,
+        _space: slat_platform_api::legacy::SpaceId,
         report: &LayoutPassReport,
         pass_now: std::time::Instant,
     ) {
@@ -89,7 +89,9 @@ where
                 .find(|result| result.window_id == *window_id)
                 .map_or((StandInWrite::Rejected, None), |result| {
                     (
-                        slat_domain::stand_in_write_from_layout_status(&result.status),
+                        slat_platform_api::legacy::stand_in_write_from_layout_status(
+                            &result.status,
+                        ),
                         Some(result.transition.to),
                     )
                 });
@@ -137,7 +139,7 @@ where
     ) {
         self.fly_pending_stand_in_flights(pass_now);
         for flight in &report.standin_cover_flights {
-            if flight.intent != slat_domain::FlightIntent::DismissParked {
+            if flight.intent != slat_platform_api::legacy::FlightIntent::DismissParked {
                 self.standins.order_in_standin(flight.window_id);
             }
         }
@@ -175,10 +177,10 @@ where
     /// frame, instead of placing it and moving it offscreen on the next pass.
     pub(in crate::engine_host) fn maximize_exit_placements(
         &self,
-        space: slat_domain::SpaceId,
-        exit: &slat_domain::MaximizeExit,
+        space: slat_platform_api::legacy::SpaceId,
+        exit: &slat_platform_api::legacy::MaximizeExit,
         display: &DisplayInfo,
-    ) -> Vec<slat_domain::MaximizeExitPlacement> {
+    ) -> Vec<slat_platform_api::legacy::MaximizeExitPlacement> {
         let memory = self.spaces.layout_memory_for_space(space);
         let tree = self.spaces.view(space).map(|view| view.spine_tree());
         let chain_ids = self
@@ -186,7 +188,7 @@ where
             .view(space)
             .map(|view| view.window_chain().window_ids())
             .unwrap_or_default();
-        let input = slat_domain::MaximizeExitPlanInput {
+        let input = slat_platform_api::legacy::MaximizeExitPlanInput {
             exit,
             screen_bounds: display.visible_frame,
             tree: tree.as_ref(),
@@ -194,7 +196,7 @@ where
             target_in_space: self.spaces.contains_window_in_space(space, exit.target),
             chain_ids: &chain_ids,
         };
-        slat_domain::plan_maximize_exit_placements(
+        slat_platform_api::legacy::plan_maximize_exit_placements(
             &input,
             |window_id| self.spaces.is_floating_container(window_id),
             |window_id| {
@@ -216,8 +218,8 @@ where
             .ok()
             .flatten()
             .is_some_and(|live| {
-                slat_domain::maximize_window_disposition(&live)
-                    == slat_domain::MaximizeWindowDisposition::LeaveVisible
+                slat_platform_api::legacy::maximize_window_disposition(&live)
+                    == slat_platform_api::legacy::MaximizeWindowDisposition::LeaveVisible
             })
     }
 }

@@ -3,8 +3,8 @@ use crate::cli::{
     SpaceDestroyArgs, SpaceReorderArgs, SpaceTargetArgs, SpaceTargetFollowArgs, SwapArgs,
 };
 use crate::rpc_helpers::{call_daemon, call_outcome, failed_line, request};
-use slat_domain::ContainerId;
 use slat_ipc::RPCMethod;
+use slat_platform_api::legacy::ContainerId;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -47,8 +47,8 @@ pub(super) fn swap(args: SwapArgs) -> i32 {
     }
 
     let word = args.first.clone();
-    let valid_direction = slat_domain::FocusCommand::parse(&word)
-        .and_then(slat_domain::FocusCommand::direction)
+    let valid_direction = slat_platform_api::legacy::FocusCommand::parse(&word)
+        .and_then(slat_platform_api::legacy::FocusCommand::direction)
         .is_some();
     if !valid_direction {
         eprintln!("{SWAP_USAGE}");

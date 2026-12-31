@@ -6,8 +6,8 @@
 //! this cache turns that observation into a binding maximum for future
 //! `size_limits` reads so containment can clamp/centre before writing again.
 
-use crate::legacy::WindowLimits;
-use crate::legacy::{Rect, WindowId};
+use slat_platform_api::legacy::WindowLimits;
+use slat_platform_api::legacy::{Rect, WindowId};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -62,8 +62,8 @@ pub(crate) fn apply(window_id: WindowId, limits: WindowLimits) -> WindowLimits {
 #[cfg(test)]
 mod tests {
     use super::infer_limits;
-    use crate::legacy::{Rect, WindowLimits};
     use slat_core::{Size, SizeConstraints};
+    use slat_platform_api::legacy::{Rect, WindowLimits};
 
     #[test]
     fn clamped_landing_learns_binding_max_width() {

@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The Slot Drag MouseUp commit (interaction.rs's swap + interactive layout)
 /// direct-writes the swapped windows into their new slots with animation
@@ -355,7 +355,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     let limits_reads_before = world.borrow().limits_reads;
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -522,7 +522,7 @@ fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
     world.borrow_mut().fail_windows = true;
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -592,7 +592,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -639,11 +639,17 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
     host.start();
     settle_frame_animations(&mut host);
     let config = current_view(&host.spaces).spine_tree().config;
-    let chain = slat_domain::WindowChain::from_entries(vec![slat_domain::WindowChainEntry {
-        window_id: LogicalWindowId(1),
-        first_seen_seq: 0,
-    }]);
-    let tree = slat_domain::spine_tree(&chain, &slat_domain::SlotProfile::default(), config);
+    let chain = slat_platform_api::legacy::WindowChain::from_entries(vec![
+        slat_platform_api::legacy::WindowChainEntry {
+            window_id: LogicalWindowId(1),
+            first_seen_seq: 0,
+        },
+    ]);
+    let tree = slat_platform_api::legacy::spine_tree(
+        &chain,
+        &slat_platform_api::legacy::SlotProfile::default(),
+        config,
+    );
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()
@@ -671,10 +677,10 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
     host.overlay_reveal
         .slot_adopt_region(vec![handle.handle_rect], true, hover_at);
     host.overlay_reveal
-        .slot_advance(hover_at + slat_domain::SLOT_DRAG_HANDLE_ENTER_DELAY);
+        .slot_advance(hover_at + slat_platform_api::legacy::SLOT_DRAG_HANDLE_ENTER_DELAY);
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -707,11 +713,17 @@ fn a_screen_covering_source_keeps_its_drag_outline_surface() {
     host.start();
     settle_frame_animations(&mut host);
     let config = current_view(&host.spaces).spine_tree().config;
-    let chain = slat_domain::WindowChain::from_entries(vec![slat_domain::WindowChainEntry {
-        window_id: LogicalWindowId(1),
-        first_seen_seq: 0,
-    }]);
-    let tree = slat_domain::spine_tree(&chain, &slat_domain::SlotProfile::default(), config);
+    let chain = slat_platform_api::legacy::WindowChain::from_entries(vec![
+        slat_platform_api::legacy::WindowChainEntry {
+            window_id: LogicalWindowId(1),
+            first_seen_seq: 0,
+        },
+    ]);
+    let tree = slat_platform_api::legacy::spine_tree(
+        &chain,
+        &slat_platform_api::legacy::SlotProfile::default(),
+        config,
+    );
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()
@@ -724,7 +736,7 @@ fn a_screen_covering_source_keeps_its_drag_outline_surface() {
     let visible = host.target_display().expect("display").visible_frame;
     world.borrow_mut().latest_window_facts.insert(
         WindowId(1),
-        slat_domain::WindowFact {
+        slat_platform_api::legacy::WindowFact {
             frame: Some(visible),
             is_full_screen: true,
         },
@@ -736,7 +748,7 @@ fn a_screen_covering_source_keeps_its_drag_outline_surface() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: center,
     });
@@ -822,7 +834,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
         );
 
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_domain::KeyModifiers::empty(),
+            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: handle_center,
         });

@@ -94,7 +94,10 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
         self.0.terminate_application(pid)
     }
 
-    fn create_space_on_display(&self, display_id: &DisplayId) -> slat_domain::CreateSpaceOutcome {
+    fn create_space_on_display(
+        &self,
+        display_id: &DisplayId,
+    ) -> slat_platform_api::legacy::CreateSpaceOutcome {
         self.0.create_space_on_display(display_id)
     }
 
@@ -103,7 +106,7 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
         display_id: &DisplayId,
         space_id: SpaceId,
         space_index: usize,
-    ) -> slat_domain::DestroySpaceOutcome {
+    ) -> slat_platform_api::legacy::DestroySpaceOutcome {
         self.0
             .destroy_space_on_display(display_id, space_id, space_index)
     }
@@ -113,7 +116,7 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<W> {
         display_id: &DisplayId,
         space_id: SpaceId,
         target_index: usize,
-    ) -> slat_domain::MoveSpaceOutcome {
+    ) -> slat_platform_api::legacy::MoveSpaceOutcome {
         self.0
             .move_space_on_display(display_id, space_id, target_index)
     }
@@ -164,7 +167,7 @@ impl<T> EngineDesktop for T where
 #[cfg(test)]
 mod tests {
     use super::InteractiveWindowWriter;
-    use slat_domain::{
+    use slat_platform_api::legacy::{
         Rect, WindowId, WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
     };
     use std::cell::RefCell;

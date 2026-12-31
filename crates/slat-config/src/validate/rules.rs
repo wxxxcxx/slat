@@ -1,7 +1,7 @@
 use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ConfigValue, ObjectEntry, ValueKind, field_path, index_path};
-use slat_domain::{
+use slat_platform_api::legacy::{
     RuleAction, RuleMatch, RuleSet, RuleSpaceTarget, SpaceId, TitlePattern, WindowRule,
 };
 use std::collections::HashMap;

@@ -151,7 +151,7 @@ where
                 self.spend_rule_move_attempt(window_id, rule, "the dispatched target is missing");
                 return None;
             };
-            let display = slat_domain::owner_display(displays, target_space)
+            let display = slat_platform_api::legacy::owner_display(displays, target_space)
                 .cloned()
                 .unwrap_or_else(|| window_display.clone());
             (target_space, display)
@@ -452,7 +452,7 @@ where
         target_space: SpaceId,
         container: ContainerId,
         target_display: &DisplayInfo,
-    ) -> Result<(), slat_domain::ContainerSpaceMoveRejection> {
+    ) -> Result<(), slat_platform_api::legacy::ContainerSpaceMoveRejection> {
         self.spaces.ensure_space(target_space);
         let target_focus = self.spaces.focus_in_space(target_space, self.focus_event());
         match self.spaces.move_container_to_space(
@@ -463,8 +463,10 @@ where
             false,
             target_focus,
         ) {
-            slat_domain::ContainerSpaceMoveOutcome::Moved => Ok(()),
-            slat_domain::ContainerSpaceMoveOutcome::Rejected(rejection) => Err(rejection),
+            slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved => Ok(()),
+            slat_platform_api::legacy::ContainerSpaceMoveOutcome::Rejected(rejection) => {
+                Err(rejection)
+            }
         }
     }
 

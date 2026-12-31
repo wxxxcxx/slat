@@ -1,7 +1,7 @@
 //! Layout ratio shortcuts and the window minimum.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
@@ -37,17 +37,17 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
             ratio: 0.2,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
 
     let writes_before = writer.writes().borrow().len();
     assert_eq!(
         host.execute(EngineCommand::AdjustLayoutRatio(
-            slat_domain::LayoutRatioAction::Cycle
+            slat_platform_api::legacy::LayoutRatioAction::Cycle
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     assert!(
@@ -56,7 +56,7 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
     );
     let first = store.load().profiles[&SpaceId(1)].ratio(0);
     assert!(
-        (first - slat_domain::DEFAULT_RATIO_PRESETS[1]).abs() < 1e-12,
+        (first - slat_platform_api::legacy::DEFAULT_RATIO_PRESETS[1]).abs() < 1e-12,
         "0.2 cycles to 1/3, got {first}"
     );
 
@@ -74,15 +74,15 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
     );
     assert_eq!(
         host.execute(EngineCommand::AdjustLayoutRatio(
-            slat_domain::LayoutRatioAction::Grow
+            slat_platform_api::legacy::LayoutRatioAction::Grow
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let inverted = store.load().profiles[&SpaceId(1)].ratio(1);
     assert!(
-        (inverted - (slat_domain::DEFAULT_SLOT_RATIO - 0.05)).abs() < 1e-12,
+        (inverted - (slat_platform_api::legacy::DEFAULT_SLOT_RATIO - 0.05)).abs() < 1e-12,
         "growing the last window's share must store the complement, got {inverted}"
     );
 
@@ -107,16 +107,16 @@ fn a_ratio_shortcut_without_a_neighbour_is_a_diagnosed_no_op() {
     let writes_before = writer.writes().borrow().len();
     assert_eq!(
         host.execute(EngineCommand::AdjustLayoutRatio(
-            slat_domain::LayoutRatioAction::Cycle
+            slat_platform_api::legacy::LayoutRatioAction::Cycle
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::NoRatioNeighbour,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoRatioNeighbour,
         }
     );
     assert_eq!(writer.writes().borrow().len(), writes_before);
     assert!(diagnostics.events().borrow().iter().any(|event| {
         event.message == "layout ratio shortcut has no target"
-            && event.level == slat_domain::DiagnosticLevel::Notice
+            && event.level == slat_platform_api::legacy::DiagnosticLevel::Notice
             && event.fields.get("reason").map(String::as_str) == Some("noRatioNeighbour")
             && event.fields.get("action").map(String::as_str) == Some("cycle")
     }));
@@ -135,7 +135,10 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     let scenario = scripted_scenario(&[1, 2, 3]);
     scenario.desktop.state().borrow_mut().limits.insert(
         WindowId(1),
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(350.0, 100.0)), None),
+        slat_platform_api::legacy::WindowLimits::from_sizes(
+            Some(slat_platform_api::legacy::Size::new(350.0, 100.0)),
+            None,
+        ),
     );
     let writer = scenario.writer.clone();
     let _desktop = scenario.desktop.clone();
@@ -149,7 +152,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
             ratio: 0.25,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let constrained_frame = writer.writes().borrow()[writes_before..]
@@ -161,12 +164,12 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     assert!((constrained_frame.size.width - 350.0).abs() < 1e-9);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
-        &[0.25, slat_domain::DEFAULT_SLOT_RATIO]
+        &[0.25, slat_platform_api::legacy::DEFAULT_SLOT_RATIO]
     );
 
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("three windows expose a split handle");
@@ -175,7 +178,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });

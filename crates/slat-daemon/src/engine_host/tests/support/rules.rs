@@ -50,7 +50,7 @@ pub(crate) fn host_with_scripted_rules(
 
 pub(crate) fn rule_diagnostics(
     diagnostics: &RecordingDiagnostics,
-) -> Vec<slat_domain::DiagnosticEvent> {
+) -> Vec<slat_platform_api::legacy::DiagnosticEvent> {
     diagnostics
         .events()
         .borrow()

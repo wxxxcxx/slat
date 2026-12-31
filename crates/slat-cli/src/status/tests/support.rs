@@ -1,5 +1,5 @@
 use super::super::{DaemonDetails, StatusDisplay};
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayId, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, ReadError, Rect,
     SpaceId, SpaceInfo, SpaceType, Window, WindowFilterOptions, WindowId, WindowLayer,
     WindowLimits, WindowReading,
@@ -65,13 +65,16 @@ impl WindowReading for FakeDesktop {
         Ok(None)
     }
 
-    fn window_ids_at(&self, _point: slat_domain::Point) -> Result<Vec<WindowId>, ReadError> {
+    fn window_ids_at(
+        &self,
+        _point: slat_platform_api::legacy::Point,
+    ) -> Result<Vec<WindowId>, ReadError> {
         Ok(Vec::new())
     }
 }
 
-impl slat_domain::DisplayAndSpaceReading for FakeDesktop {
-    fn displays(&self) -> Result<Vec<slat_domain::DisplayInfo>, ReadError> {
+impl slat_platform_api::legacy::DisplayAndSpaceReading for FakeDesktop {
+    fn displays(&self) -> Result<Vec<slat_platform_api::legacy::DisplayInfo>, ReadError> {
         Ok(vec![DisplayInfo {
             id: DisplayId("main-display".into()),
             frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
@@ -93,18 +96,21 @@ impl slat_domain::DisplayAndSpaceReading for FakeDesktop {
         }])
     }
 
-    fn spaces(&self, _display: &DisplayId) -> Result<Option<Vec<slat_domain::SpaceId>>, ReadError> {
+    fn spaces(
+        &self,
+        _display: &DisplayId,
+    ) -> Result<Option<Vec<slat_platform_api::legacy::SpaceId>>, ReadError> {
         Ok(Some(vec![SpaceId(7), SpaceId(8)]))
     }
 
     fn current_space(
         &self,
         _display: &DisplayId,
-    ) -> Result<Option<slat_domain::SpaceId>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::SpaceId>, ReadError> {
         Ok(Some(SpaceId(7)))
     }
 
-    fn active_space(&self) -> Result<Option<slat_domain::SpaceId>, ReadError> {
+    fn active_space(&self) -> Result<Option<slat_platform_api::legacy::SpaceId>, ReadError> {
         Ok(Some(SpaceId(7)))
     }
 
@@ -115,21 +121,21 @@ impl slat_domain::DisplayAndSpaceReading for FakeDesktop {
     fn spaces_of_window(
         &self,
         _window: WindowId,
-    ) -> Result<Option<Vec<slat_domain::SpaceId>>, ReadError> {
+    ) -> Result<Option<Vec<slat_platform_api::legacy::SpaceId>>, ReadError> {
         Ok(None)
     }
 }
 
-impl slat_domain::PointerReading for FakeDesktop {
-    fn pointer_location(&self) -> Result<slat_domain::Point, ReadError> {
-        Ok(slat_domain::Point::new(100.0, 200.0))
+impl slat_platform_api::legacy::PointerReading for FakeDesktop {
+    fn pointer_location(&self) -> Result<slat_platform_api::legacy::Point, ReadError> {
+        Ok(slat_platform_api::legacy::Point::new(100.0, 200.0))
     }
 }
 
 pub(super) fn window() -> (Window, LiveWindow, WindowLimits) {
     let facts = Window {
         id: WindowId(42),
-        pid: slat_domain::ProcessId(7),
+        pid: slat_platform_api::legacy::ProcessId(7),
         app_name: Some("Editor".into()),
         layer: WindowLayer::Normal,
         is_on_screen: true,

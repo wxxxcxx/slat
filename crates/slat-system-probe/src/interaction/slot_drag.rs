@@ -15,7 +15,7 @@ use crate::restore_probes::{
     wait_for_log_stage,
 };
 use crate::*;
-use slat_domain::{ProcessId, WindowId};
+use slat_platform_api::legacy::{ProcessId, WindowId};
 
 /// The three resizable helper windows the Slot Drag fixture tiles.
 ///
@@ -249,12 +249,13 @@ fn run_slot_drag_swap(
     // through the mouse-transparent panel and the gesture never arms.
     post_mouse_event(CGEventType::MouseMoved, handle_click, CGEventFlags::empty())?;
     thread::sleep(
-        slat_domain::SLOT_DRAG_HANDLE_ENTER_DELAY + Duration::from_millis(SLOT_DWELL_MARGIN_MS),
+        slat_platform_api::legacy::SLOT_DRAG_HANDLE_ENTER_DELAY
+            + Duration::from_millis(SLOT_DWELL_MARGIN_MS),
     );
     pump_main_loop(Duration::from_millis(50));
     probe_log!(
         "slot_handle_hover_dwell point:{handle_click:?} delay_ms:{}",
-        slat_domain::SLOT_DRAG_HANDLE_ENTER_DELAY.as_millis()
+        slat_platform_api::legacy::SLOT_DRAG_HANDLE_ENTER_DELAY.as_millis()
     );
     post_mouse_sequence(
         handle_click,

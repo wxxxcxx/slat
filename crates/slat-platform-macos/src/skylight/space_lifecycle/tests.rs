@@ -1,7 +1,7 @@
 use super::readback::{destroy_landed, move_landed, new_space_id, order_by_x};
 use super::{NotifyGuard, move_from_api_error};
-use crate::legacy::MoveSpaceOutcome;
-use crate::legacy::SpaceId;
+use slat_platform_api::legacy::MoveSpaceOutcome;
+use slat_platform_api::legacy::SpaceId;
 use std::cell::Cell;
 use std::rc::Rc;
 

@@ -8,7 +8,7 @@ use super::document::Validator;
 use super::layout::parse_backdrop_color;
 use crate::ConfigError;
 use crate::value::{ConfigValue, ObjectEntry, field_path};
-use slat_domain::{ToastConfig, ToastPosition, ToastStrokeConfig};
+use slat_platform_api::legacy::{ToastConfig, ToastPosition, ToastStrokeConfig};
 
 impl Validator<'_> {
     /// `toast = { enabled, durationMs, position, shadow, stroke }`.

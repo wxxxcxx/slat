@@ -1,5 +1,5 @@
 use super::space_prep::{canonical_user_space, user_space_ids};
-use slat_domain::{SpaceId, SpaceInfo, SpaceType};
+use slat_platform_api::legacy::{SpaceId, SpaceInfo, SpaceType};
 
 fn space(id: u64, kind: SpaceType) -> SpaceInfo {
     SpaceInfo {

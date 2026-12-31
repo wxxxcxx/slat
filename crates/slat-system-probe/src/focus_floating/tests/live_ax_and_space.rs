@@ -7,7 +7,9 @@ use super::super::reads::{
 use super::super::writes::{AX_ACTION_ATTEMPTS, retry_ax_action_with};
 use super::helpers::{FakeDesktop, FakeLiveAx, live_window, window};
 use crate::ProbeFailure;
-use slat_domain::{DisplayId, DisplayInfo, Point, ReadError, Rect, SpaceId, WindowId};
+use slat_platform_api::legacy::{
+    DisplayId, DisplayInfo, Point, ReadError, Rect, SpaceId, WindowId,
+};
 
 #[test]
 fn a_transient_ax_timeout_is_retried_for_the_helper_facts() {
@@ -126,7 +128,7 @@ fn a_retried_ax_action_reports_the_window_the_window_server_still_lists() {
         "down AXRaise",
         || {
             attempts += 1;
-            Err(slat_domain::WindowWriteError::Platform(
+            Err(slat_platform_api::legacy::WindowWriteError::Platform(
                 "AX window identifier timed out".into(),
             ))
         },
@@ -151,7 +153,11 @@ fn a_retried_ax_action_fails_when_the_window_is_gone() {
         &desktop,
         WindowId(7),
         "down AXRaise",
-        || Err(slat_domain::WindowWriteError::WindowNotFound(WindowId(7))),
+        || {
+            Err(slat_platform_api::legacy::WindowWriteError::WindowNotFound(
+                WindowId(7),
+            ))
+        },
         || {},
     )
     .unwrap_err();
@@ -174,7 +180,7 @@ fn a_retried_ax_action_succeeds_on_a_later_attempt() {
         || {
             attempts += 1;
             if attempts < 2 {
-                Err(slat_domain::WindowWriteError::Platform(
+                Err(slat_platform_api::legacy::WindowWriteError::Platform(
                     "AX window identifier timed out".into(),
                 ))
             } else {

@@ -24,7 +24,7 @@ pub(super) const DISPLAY_DIRECTIONS: [FocusDirection; 4] = [
 #[derive(Clone, Copy)]
 pub(super) enum DisplayMoveTarget<'a> {
     Direction(FocusDirection),
-    Id(&'a slat_domain::DisplayId),
+    Id(&'a slat_platform_api::legacy::DisplayId),
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +76,8 @@ fn probe_display_move(
                     display.spaces.as_ref().is_some_and(|spaces| {
                         spaces.iter().any(|candidate| {
                             candidate.id == space
-                                && candidate.kind == slat_domain::SpaceType::UserDesktop
+                                && candidate.kind
+                                    == slat_platform_api::legacy::SpaceType::UserDesktop
                         })
                     })
                 })

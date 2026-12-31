@@ -7,7 +7,7 @@ use slat_core::{
     CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams, CoreMachine,
     DisplayId, FocusSnapshot, ProcessId, Rect, SpaceId, SpaceTarget,
 };
-use slat_domain::{
+use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LayoutConfig,
     LayoutPresentation, LiveWindow, PassOrigin, PointerWriting, SpaceSwitching, SpaceVisibility,
     StandInPresenter, SurfaceId, WindowReading, WindowSpaceMoving, WindowWriting,

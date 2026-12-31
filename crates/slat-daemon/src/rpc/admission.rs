@@ -37,7 +37,7 @@ pub(crate) enum RpcAdmission {
     Handle,
     Busy,
     GeometryBusy,
-    Paused(slat_domain::PauseReason),
+    Paused(slat_platform_api::legacy::PauseReason),
     Unknown,
 }
 
@@ -67,7 +67,7 @@ fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
 pub(crate) fn rpc_admission(
     method: Option<RPCMethod>,
     settling: bool,
-    pause_reason: Option<slat_domain::PauseReason>,
+    pause_reason: Option<slat_platform_api::legacy::PauseReason>,
 ) -> RpcAdmission {
     let Some(method) = method else {
         return RpcAdmission::Unknown;

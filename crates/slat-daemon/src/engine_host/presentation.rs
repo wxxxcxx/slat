@@ -18,7 +18,7 @@ where
     /// knows the pointer verdict, so the platform paints what it is handed.
     pub(super) fn present_split_handles_for_space(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         display: &DisplayInfo,
     ) {
         let mut placements = if self.space_is_maximizing(space) {
@@ -42,8 +42,8 @@ where
     /// here so a line never presents with a stale state.
     pub(in crate::engine_host) fn present_split_handles_with_divider_state(
         &mut self,
-        space: slat_domain::SpaceId,
-        placements: &[slat_domain::SplitHandlePlacement],
+        space: slat_platform_api::legacy::SpaceId,
+        placements: &[slat_platform_api::legacy::SplitHandlePlacement],
     ) {
         let mut stamped = placements.to_vec();
         self.stamp_divider_states(space, &mut stamped);
@@ -56,15 +56,15 @@ where
     /// visible pixel, so they never install an input shape.
     fn stamp_divider_states(
         &self,
-        space: slat_domain::SpaceId,
-        placements: &mut [slat_domain::SplitHandlePlacement],
+        space: slat_platform_api::legacy::SpaceId,
+        placements: &mut [slat_platform_api::legacy::SplitHandlePlacement],
     ) {
         let current = self.spaces.current_space() == Some(space);
         for placement in placements.iter_mut() {
             placement.state = if current {
                 self.overlay_reveal.divider_state(placement)
             } else {
-                slat_domain::SplitDividerState::Idle
+                slat_platform_api::legacy::SplitDividerState::Idle
             };
             placement.visible_rects = if current {
                 self.overlay_reveal.divider_visible_rects(placement)
@@ -76,7 +76,7 @@ where
 
     pub(super) fn present_visible_space_handles(
         &mut self,
-        visible: &[(slat_domain::SpaceId, DisplayInfo)],
+        visible: &[(slat_platform_api::legacy::SpaceId, DisplayInfo)],
     ) {
         for (space, display) in visible {
             // A native fullscreen Space takes no split handles: Slat does not
@@ -84,7 +84,7 @@ where
             // interactive surface for a layout that does not exist. This is a
             // presentation-only skip; the gesture cleanup and stand-in paths
             // keep their existing Visible Space semantics.
-            if slat_domain::current_space_is_fullscreen(display) {
+            if slat_platform_api::legacy::current_space_is_fullscreen(display) {
                 continue;
             }
             self.present_split_handles_for_space(*space, display);
@@ -193,10 +193,9 @@ where
     pub(super) fn present_current_interaction(&mut self) {
         let space = self.spaces.current_space();
         let display = space.and_then(|space| {
-            self.desktop
-                .displays()
-                .ok()
-                .and_then(|displays| slat_domain::owner_display(&displays, space).cloned())
+            self.desktop.displays().ok().and_then(|displays| {
+                slat_platform_api::legacy::owner_display(&displays, space).cloned()
+            })
         });
         if let (Some(space), Some(display)) = (space, display) {
             self.present_split_handles_for_space(space, &display);
@@ -293,7 +292,7 @@ where
         self.record_overlay_reveal_probe(pointer);
     }
 
-    fn record_overlay_reveal_probe(&mut self, pointer: Option<slat_domain::Point>) {
+    fn record_overlay_reveal_probe(&mut self, pointer: Option<slat_platform_api::legacy::Point>) {
         if let Some(point) = pointer {
             self.last_overlay_reveal_pointer = Some(point);
             self.overlay_reveal_probe_dirty = false;
@@ -322,7 +321,11 @@ where
     /// One pointer fact through the single Overlay Reveal seam: the tiled Slot
     /// under the pointer is re-resolved first, then both members are judged
     /// against one shared stack read and their flips delivered.
-    pub(super) fn overlay_pointer_moved(&mut self, point: slat_domain::Point, now: Instant) {
+    pub(super) fn overlay_pointer_moved(
+        &mut self,
+        point: slat_platform_api::legacy::Point,
+        now: Instant,
+    ) {
         self.judge_overlay(point, now, true, true);
     }
 
@@ -330,13 +333,17 @@ where
     /// left where it is and its verdict is not re-delivered. A press does not
     /// present a bar by itself, and the gesture owns the Slot it started from;
     /// a Split Handle press still repaints the pressed divider `Dragging`.
-    pub(super) fn overlay_pointer_judged(&mut self, point: slat_domain::Point, now: Instant) {
+    pub(super) fn overlay_pointer_judged(
+        &mut self,
+        point: slat_platform_api::legacy::Point,
+        now: Instant,
+    ) {
         self.judge_overlay(point, now, false, false);
     }
 
     fn judge_overlay(
         &mut self,
-        point: slat_domain::Point,
+        point: slat_platform_api::legacy::Point,
         now: Instant,
         resolve_target: bool,
         deliver_slot: bool,
@@ -375,7 +382,10 @@ where
 
     /// The gesture the pointer is committed to, from the engine's own drag
     /// states: the module never stores a second copy of a gesture.
-    fn overlay_gesture(&self, dividers: &[slat_domain::SplitHandlePlacement]) -> Gesture {
+    fn overlay_gesture(
+        &self,
+        dividers: &[slat_platform_api::legacy::SplitHandlePlacement],
+    ) -> Gesture {
         if self.slot_drag.is_some() {
             return Gesture::SlotDrag;
         }
@@ -393,9 +403,9 @@ where
     /// hide, never a silent drop (`.scratch/overlay-reveal/spec.md` Q8).
     fn deliver_slot_verdict(
         &mut self,
-        space: slat_domain::SpaceId,
+        space: slat_platform_api::legacy::SpaceId,
         now: Instant,
-        display: Option<&slat_domain::DisplayInfo>,
+        display: Option<&slat_platform_api::legacy::DisplayInfo>,
     ) {
         let Some(mut placement) =
             display.and_then(|display| self.current_slot_drag_handle_placement_on(display))
@@ -428,7 +438,10 @@ where
 
     /// Hides the current Space's Slot Drag Handle without destroying it. Other
     /// Spaces keep their own resident handles.
-    pub(super) fn hide_slot_drag_handle(&mut self, space: Option<slat_domain::SpaceId>) {
+    pub(super) fn hide_slot_drag_handle(
+        &mut self,
+        space: Option<slat_platform_api::legacy::SpaceId>,
+    ) {
         // A hidden handle has no hover context: the reveal machine resets and
         // the next present recomputes the visible difference from scratch
         // (ADR-0043 §5 — hover is a pointer fact about one placement, never
@@ -445,8 +458,8 @@ where
     pub(super) fn present_slot_drag_handle_at(
         &mut self,
         now: Instant,
-        current_space: Option<slat_domain::SpaceId>,
-        placement: Option<slat_domain::SlotDragHandlePlacement>,
+        current_space: Option<slat_platform_api::legacy::SpaceId>,
+        placement: Option<slat_platform_api::legacy::SlotDragHandlePlacement>,
         refresh_stack: bool,
     ) {
         match placement {

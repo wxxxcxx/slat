@@ -8,7 +8,7 @@
 //! the deterministic legacy test seam.
 
 use crate::engine_loop::LoopWake;
-use slat_domain::{
+use slat_platform_api::legacy::{
     OffSpaceWindowFacts, ProcessId, ReadError, Rect, SpaceId, WindowId, WindowReading,
     WindowWriteError, WindowWriting, WriteIntent,
 };

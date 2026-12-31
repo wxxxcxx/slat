@@ -50,9 +50,9 @@ pub(crate) fn probe_window(
 
 pub(crate) fn probe_space_switch(
     desktop: &SystemDesktop,
-    display: &slat_domain::DisplayInfo,
-    spaces: &[slat_domain::SpaceId],
-    original: slat_domain::SpaceId,
+    display: &slat_platform_api::legacy::DisplayInfo,
+    spaces: &[slat_platform_api::legacy::SpaceId],
+    original: slat_platform_api::legacy::SpaceId,
 ) -> Result<bool, ProbeFailure> {
     let Some(target) = spaces.iter().copied().find(|space| *space != original) else {
         probe_log!(
@@ -66,8 +66,8 @@ pub(crate) fn probe_space_switch(
     let outcome = desktop.switch_space(
         target,
         &display.id,
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     pump_main_loop(Duration::from_millis(700));
@@ -83,8 +83,8 @@ pub(crate) fn probe_space_switch(
     let restore = desktop.switch_space(
         original,
         &display.id,
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     pump_main_loop(Duration::from_millis(700));
@@ -256,7 +256,7 @@ pub(crate) fn probe_restore_visible_and_clamp(
 pub(crate) fn probe_multidisplay_restore(
     desktop: &SystemDesktop,
     window_id: WindowId,
-    displays: &[slat_domain::DisplayInfo],
+    displays: &[slat_platform_api::legacy::DisplayInfo],
 ) -> Result<(), ProbeFailure> {
     let Some(second_display) = displays.iter().find(|display| !display.is_active) else {
         probe_log!("multi_display_restore=skipped reason:single_display");

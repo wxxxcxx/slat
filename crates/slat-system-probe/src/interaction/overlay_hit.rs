@@ -1,7 +1,7 @@
 use super::pointer::pump_main_loop;
 use crate::*;
 use objc2_app_kit::NSScreen;
-use slat_domain::{ProcessId, WindowId, WindowLayer};
+use slat_platform_api::legacy::{ProcessId, WindowId, WindowLayer};
 
 /// WindowServer applies an ordered-in panel and its private input shape on a
 /// later run loop turn. A hit test issued in the same turn as `show_handles`
@@ -16,7 +16,7 @@ pub(super) const OVERLAY_HIT_INTERVAL: Duration = Duration::from_millis(25);
 /// proved by the WindowServer hit test in `assert_no_probe_overlay`.
 #[cfg(test)]
 pub(crate) fn daemon_overlays_at(
-    windows: &[slat_domain::Window],
+    windows: &[slat_platform_api::legacy::Window],
     daemon_pid: ProcessId,
     point: Point,
 ) -> Vec<WindowId> {

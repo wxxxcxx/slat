@@ -10,11 +10,11 @@
 //! daemon's reveal verdict says so. This module owns the only handle to the
 //! shared presenters and forwards the port calls.
 
-use crate::legacy::{
+use crate::{SystemInteraction, SystemUnderlay};
+use slat_platform_api::legacy::{
     BackdropPresentationSpec, BackdropPresenting, BackdropSurface, InteractionPresenting,
     PointerCursor, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, route_backdrop_surfaces,
 };
-use crate::{SystemInteraction, SystemUnderlay};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -101,11 +101,11 @@ impl InteractionPresenting for SharedInteraction {
 
     fn present_toast(
         &mut self,
-        display: &crate::legacy::DisplayId,
-        display_frame: crate::legacy::Rect,
-        visible_frame: crate::legacy::Rect,
-        text: &crate::legacy::ToastText,
-        spec: &crate::legacy::ToastPresentationSpec,
+        display: &slat_platform_api::legacy::DisplayId,
+        display_frame: slat_platform_api::legacy::Rect,
+        visible_frame: slat_platform_api::legacy::Rect,
+        text: &slat_platform_api::legacy::ToastText,
+        spec: &slat_platform_api::legacy::ToastPresentationSpec,
     ) {
         // A Toast lives on its own resident cross-Space window, one per
         // display: it is not a member of any Space's Overlay and never joins
@@ -117,7 +117,10 @@ impl InteractionPresenting for SharedInteraction {
 
     fn sync_toast_displays(
         &mut self,
-        displays: &[(crate::legacy::DisplayId, crate::legacy::Rect)],
+        displays: &[(
+            slat_platform_api::legacy::DisplayId,
+            slat_platform_api::legacy::Rect,
+        )],
     ) {
         self.overlay.borrow_mut().sync_toast_displays(displays);
     }

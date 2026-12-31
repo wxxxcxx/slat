@@ -1,7 +1,7 @@
 //! Background `UserDesktop` Space discovery and AX fact hydration.
 
 use super::super::*;
-use slat_domain::{LogicalWindowId, OffSpaceWindowFacts, SpaceType};
+use slat_platform_api::legacy::{LogicalWindowId, OffSpaceWindowFacts, SpaceType};
 
 fn background_window(id: u32) -> LiveWindow {
     let mut live = live_window(WindowId(id));
@@ -290,7 +290,7 @@ fn foreground_layout_transition_yields_the_background_tick() {
         LogicalWindowId(1),
         rect,
         Rect::new(10.0, 10.0, 100.0, 100.0),
-        slat_domain::FlightIntent::Land,
+        slat_platform_api::legacy::FlightIntent::Land,
     );
     assert!(!host.presentation.is_idle());
 
@@ -325,21 +325,21 @@ fn foreground_slot_drag_yields_the_background_tick() {
         .slot_profile_for_space(space)
         .expect("slot profile")
         .clone();
-    let placement = slat_domain::SlotDragState::handle_placement(
+    let placement = slat_platform_api::legacy::SlotDragState::handle_placement(
         space,
         &tree,
         host.focus_owner(),
         display.visible_frame,
-        slat_domain::InteractionPresentationSpec::default(),
+        slat_platform_api::legacy::InteractionPresentationSpec::default(),
     )
     .expect("a focused tiled Slot exposes a drag handle");
     let point = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
     );
-    let drag = slat_domain::SlotDragState::begin(
+    let drag = slat_platform_api::legacy::SlotDragState::begin(
         point,
-        slat_domain::SlotDragContext {
+        slat_platform_api::legacy::SlotDragContext {
             space_id: space,
             tree: &tree,
             memory: &memory,
@@ -347,7 +347,7 @@ fn foreground_slot_drag_yields_the_background_tick() {
             hovered_source: None,
             profile: &profile,
             screen_bounds: display.visible_frame,
-            presentation: slat_domain::InteractionPresentationSpec::default(),
+            presentation: slat_platform_api::legacy::InteractionPresentationSpec::default(),
             windows_front_to_back: &[],
         },
     )

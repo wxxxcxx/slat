@@ -6,7 +6,7 @@
 //! presentation when the session returns.
 
 use super::host::StandInHost;
-use crate::legacy::{
+use slat_platform_api::legacy::{
     DiagnosticLevel, LogicalWindowId, Rect, SnapshotTarget, SpaceId, StandIn, StandInContent,
     StandInMode, StandInPresenter, WindowId,
 };

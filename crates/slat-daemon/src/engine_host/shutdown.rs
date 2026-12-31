@@ -1,6 +1,6 @@
 use super::{EngineHost, ShutdownReport};
 use crate::standin_host::StandInTeardown;
-use slat_domain::{DiagnosticEvent, DiagnosticsReporting, WindowWriting};
+use slat_platform_api::legacy::{DiagnosticEvent, DiagnosticsReporting, WindowWriting};
 use std::collections::BTreeMap;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
@@ -48,7 +48,7 @@ where
                 format!("{unrestored} window(s) stayed offscreen"),
             );
             self.diagnostics.report(DiagnosticEvent::new(
-                slat_domain::DiagnosticLevel::Error,
+                slat_platform_api::legacy::DiagnosticLevel::Error,
                 "graceful restore incomplete",
                 fields,
                 BTreeMap::new(),

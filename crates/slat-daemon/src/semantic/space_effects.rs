@@ -8,7 +8,9 @@ use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, DisplaySpaces, LogicalWindowId,
     MoveSpaceOutcome, SpaceId, SpaceSwitchOutcome,
 };
-use slat_domain::{DiagnosticEvent, DiagnosticLevel, SpaceSwitchAnimation, WindowSpaceMoveOutcome};
+use slat_platform_api::legacy::{
+    DiagnosticEvent, DiagnosticLevel, SpaceSwitchAnimation, WindowSpaceMoveOutcome,
+};
 use std::collections::BTreeMap;
 
 pub(super) struct SpaceEffectBatch {
@@ -185,7 +187,7 @@ pub(super) fn execute_space_effects(
 }
 
 fn report_lifecycle_error(
-    diagnostics: &dyn slat_domain::DiagnosticsReporting,
+    diagnostics: &dyn slat_platform_api::legacy::DiagnosticsReporting,
     command: &str,
     display: &DisplayId,
     outcome: &str,

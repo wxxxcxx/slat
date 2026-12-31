@@ -3,12 +3,12 @@
 use slat_daemon::{
     MainDispatch, ObservationSources, PlatformAssembly, StandInHostInit, UiPresenters,
 };
-use slat_domain::{
+use slat_platform_api::HotkeyStartReport;
+use slat_platform_api::legacy::{
     BackdropPresentationSpec, DiagnosticsReporting, InteractionPresentationSpec, KeyBinding,
     PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
     StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, WindowObserving,
 };
-use slat_platform_api::HotkeyStartReport;
 use slat_platform_macos::{
     ExitSignalSources, GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop,
     SystemEventSources, SystemPointerInput, SystemStageManagerObserver, SystemStandInPresenter,

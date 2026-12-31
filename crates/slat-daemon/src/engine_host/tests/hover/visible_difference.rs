@@ -3,7 +3,7 @@
 use super::super::*;
 
 // ---- Ticket 02: reveal region is `slot_rect ∪ visible_rects`. ----
-use slat_domain::{SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY};
+use slat_platform_api::legacy::{SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY};
 
 #[test]
 fn the_visible_difference_follows_the_window_stack_without_polling() {
@@ -104,7 +104,7 @@ fn a_pointer_inside_the_difference_enters_and_a_pass_through_never_reveals() {
 }
 
 /// A point deep inside the focused Slot's content, far from its 36×10 bar.
-fn slot_content_point(placement: &slat_domain::SlotDragHandlePlacement) -> Point {
+fn slot_content_point(placement: &slat_platform_api::legacy::SlotDragHandlePlacement) -> Point {
     Point::new(
         placement.slot_rect.origin.x + placement.slot_rect.size.width / 2.0,
         placement.slot_rect.origin.y + placement.slot_rect.size.height / 2.0,
@@ -201,7 +201,7 @@ fn moving_from_the_slot_content_onto_the_bar_keeps_the_handle_revealed_and_arms_
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: bar,
     });

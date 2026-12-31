@@ -138,7 +138,7 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
     // is a real `alt+N` step. The Space ids interleave, so index 2 on the
     // right display is the fullscreen Space, not "id 2".
     assert_eq!(
-        slat_domain::space_at_index(&displays[1], 2),
+        slat_platform_api::legacy::space_at_index(&displays[1], 2),
         Some(SpaceId(2)),
         "the fullscreen Space stays in the strip while it exists"
     );
@@ -156,7 +156,7 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
         kind: SpaceType::UserDesktop,
     }]);
     world.borrow_mut().displays = displays;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces
@@ -212,7 +212,7 @@ fn a_fullscreen_active_display_never_becomes_the_engine_current_space() {
     host.spaces.ensure_space(SpaceId(2));
     host.spaces.switch_space(SpaceId(2));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.current_space(),

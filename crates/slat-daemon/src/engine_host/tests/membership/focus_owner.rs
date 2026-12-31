@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// A background application opening a window must not become the Focus Owner
 /// just because it was inserted last. The same pass reads the system focus
@@ -126,7 +126,7 @@ fn unreadable_space_membership_is_diagnosed_not_treated_as_empty() {
         "a read failure is not evidence that the window left"
     );
     assert!(diagnostics.0.borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.fields.get("window") == Some(&"1".into())
     }));
 }
@@ -141,10 +141,15 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     world.borrow_mut().focused_now = Some(WindowId(1));
     let moved = WindowId(1);
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        false,
+    );
 
-    assert_eq!(outcome, slat_domain::ContainerMoveOutcome::Moved);
+    assert_eq!(
+        outcome,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
+    );
     assert_eq!(
         host.spaces.window_ids_for_space(SpaceId(7)),
         vec![LogicalWindowId(2)]
@@ -235,7 +240,7 @@ fn an_unreadable_or_empty_space_membership_never_destroys_the_standin() {
     assert!(
         unreadable
             .iter()
-            .all(|event| event.level == slat_domain::DiagnosticLevel::Notice),
+            .all(|event| event.level == slat_platform_api::legacy::DiagnosticLevel::Notice),
         "a newly presented stand-in whose Space is not listed yet is expected, not an Error"
     );
     assert!(

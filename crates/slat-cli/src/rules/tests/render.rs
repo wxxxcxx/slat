@@ -1,7 +1,7 @@
 use super::super::render::{render_explain, render_rules, render_undo};
 use super::support::{known, report, rule, undo, unknown};
-use slat_domain::{RuleAction, RuleMatch, RuleSet};
 use slat_ipc::{DumpRule, RuleDecisionReport, RuleFactsReport};
+use slat_platform_api::legacy::{RuleAction, RuleMatch, RuleSet};
 
 #[test]
 fn list_prints_declaration_order_and_normalized_fields() {
@@ -21,7 +21,9 @@ fn list_prints_declaration_order_and_normalized_fields() {
                 Some("finder-floats"),
                 RuleMatch {
                     app_name: Some("Finder".into()),
-                    title_regex: Some(slat_domain::TitlePattern::new(" - Finder$").unwrap()),
+                    title_regex: Some(
+                        slat_platform_api::legacy::TitlePattern::new(" - Finder$").unwrap(),
+                    ),
                     ..Default::default()
                 },
                 RuleAction::Floating,
@@ -66,7 +68,7 @@ fn list_renders_space_and_slot_targets_with_their_ordinals() {
                     ..Default::default()
                 },
                 RuleAction::SpaceAtSlot {
-                    target: slat_domain::RuleSpaceTarget::Index(2),
+                    target: slat_platform_api::legacy::RuleSpaceTarget::Index(2),
                     slot: std::num::NonZeroUsize::new(1).unwrap(),
                     follow: true,
                 },
@@ -88,7 +90,9 @@ fn list_renders_space_and_slot_targets_with_their_ordinals() {
                     ..Default::default()
                 },
                 RuleAction::Space {
-                    target: slat_domain::RuleSpaceTarget::Id(slat_domain::SpaceId(3987)),
+                    target: slat_platform_api::legacy::RuleSpaceTarget::Id(
+                        slat_platform_api::legacy::SpaceId(3987),
+                    ),
                     follow: false,
                     floating: false,
                 },

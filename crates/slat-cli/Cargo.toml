@@ -7,9 +7,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+slat-platform-api = { path = "../slat-platform-api" }
 clap.workspace = true
 slat-config = { path = "../slat-config" }
-slat-domain = { path = "../slat-domain" }
 slat-ipc = { path = "../slat-ipc" }
 slat-platform-macos = { path = "../slat-platform-macos" }
 serde_json.workspace = true

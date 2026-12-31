@@ -1,7 +1,7 @@
 //! Choosing the target window inside another display and activating it.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// `focusDisplay` resolves relative directions from the focus display, and the
 /// focus display takes its answer from the ownership rule (ADR-0035). Both
@@ -84,7 +84,9 @@ fn focus_display_skips_wrong_space_and_unreadable_membership_candidates() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     system_focused(&world, Some(WindowId(2)));
@@ -137,7 +139,9 @@ fn focus_display_skips_a_candidate_that_vanishes_before_activation() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     system_focused(&world, Some(WindowId(2)));
@@ -191,7 +195,9 @@ fn focus_display_skips_unreadable_windows_before_the_frontmost_managed_window() 
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     system_focused(&world, Some(WindowId(2)));
@@ -242,7 +248,9 @@ fn focus_display_ignores_non_normal_layer_windows_in_front() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     system_focused(&world, Some(WindowId(2)));
@@ -298,7 +306,9 @@ fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
@@ -371,7 +381,9 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
         DisplayFocusOutcome::Focused
     );
     system_focused(&world, Some(WindowId(4)));
@@ -443,8 +455,10 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
     world.borrow_mut().activated.clear();
 
     assert_eq!(
-        host.focus_display_target(slat_domain::DisplayTarget::Direction(FocusDirection::Right,)),
-        slat_domain::DisplayFocusOutcome::Focused
+        host.focus_display_target(slat_platform_api::legacy::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        slat_platform_api::legacy::DisplayFocusOutcome::Focused
     );
     system_focused(&world, Some(WindowId(3)));
     assert_eq!(host.focused_window_id(), Some(WindowId(3)));

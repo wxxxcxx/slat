@@ -1,10 +1,10 @@
 use super::{ExpectedMembers, LayerFacts, LayerRule, SpaceLayerFacts, layer_violations};
-use crate::legacy::{
-    BackdropState, BackdropSurfaceKey, LogicalWindowId, ProxyFacts, ProxyInventory, Rect, SpaceId,
-};
 use crate::{
     OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts, OverlaySplitDividerFacts,
     UnderlayLayerFacts, UnderlayPanelAttributes,
+};
+use slat_platform_api::legacy::{
+    BackdropState, BackdropSurfaceKey, LogicalWindowId, ProxyFacts, ProxyInventory, Rect, SpaceId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

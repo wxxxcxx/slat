@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::identity::WindowIdentityRegistry;
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayAndSpaceReading, DisplayId, LiveWindow, Point, ReadError, RecentWindowSnapshot, Rect,
     SpaceId, StandInControlCapabilities, Window, WindowControlState, WindowFilterOptions, WindowId,
     WindowLimits, WindowReading,
@@ -138,7 +138,10 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
         self.inner.terminate_application(pid)
     }
 
-    fn create_space_on_display(&self, display_id: &DisplayId) -> slat_domain::CreateSpaceOutcome {
+    fn create_space_on_display(
+        &self,
+        display_id: &DisplayId,
+    ) -> slat_platform_api::legacy::CreateSpaceOutcome {
         self.inner.create_space_on_display(display_id)
     }
 
@@ -147,7 +150,7 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
         display_id: &DisplayId,
         space_id: SpaceId,
         space_index: usize,
-    ) -> slat_domain::DestroySpaceOutcome {
+    ) -> slat_platform_api::legacy::DestroySpaceOutcome {
         self.inner
             .destroy_space_on_display(display_id, space_id, space_index)
     }
@@ -157,7 +160,7 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
         display_id: &DisplayId,
         space_id: SpaceId,
         target_index: usize,
-    ) -> slat_domain::MoveSpaceOutcome {
+    ) -> slat_platform_api::legacy::MoveSpaceOutcome {
         self.inner
             .move_space_on_display(display_id, space_id, target_index)
     }
@@ -167,7 +170,7 @@ impl<W: WindowWriting> WindowWriting for RegistryWriter<'_, W> {
 pub(in crate::engine_host) struct RegistryReader<'a, D> {
     inner: &'a D,
     identity: &'a WindowIdentityRegistry,
-    constraints: Option<&'a BTreeMap<WindowId, slat_domain::WindowLimits>>,
+    constraints: Option<&'a BTreeMap<WindowId, slat_platform_api::legacy::WindowLimits>>,
     recorder: Option<Arc<Mutex<super::platform::WorldReadAccumulator>>>,
 }
 
@@ -184,7 +187,7 @@ impl<'a, D> RegistryReader<'a, D> {
     pub(in crate::engine_host) fn with_world_reads(
         inner: &'a D,
         identity: &'a WindowIdentityRegistry,
-        constraints: &'a BTreeMap<WindowId, slat_domain::WindowLimits>,
+        constraints: &'a BTreeMap<WindowId, slat_platform_api::legacy::WindowLimits>,
         recorder: Arc<Mutex<super::platform::WorldReadAccumulator>>,
     ) -> Self {
         Self {
@@ -241,15 +244,17 @@ impl<D: WindowReading> WindowReading for RegistryReader<'_, D> {
     fn live_window_read_now(
         &self,
         window_id: WindowId,
-    ) -> Result<Option<slat_domain::LiveWindowRead>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::LiveWindowRead>, ReadError> {
         let Some(surface) = self.surface(window_id) else {
             return Ok(None);
         };
         self.inner.live_window_read_now(surface).map(|read| {
             read.and_then(|read| {
-                encode_live(read.live, self.identity).map(|live| slat_domain::LiveWindowRead {
-                    live,
-                    limits: read.limits,
+                encode_live(read.live, self.identity).map(|live| {
+                    slat_platform_api::legacy::LiveWindowRead {
+                        live,
+                        limits: read.limits,
+                    }
                 })
             })
         })
@@ -319,7 +324,7 @@ impl<D: WindowReading> WindowReading for RegistryReader<'_, D> {
 
     fn frontmost_application(
         &self,
-    ) -> Result<Option<slat_domain::FrontmostApplication>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::FrontmostApplication>, ReadError> {
         self.inner.frontmost_application()
     }
 
@@ -337,7 +342,7 @@ impl<D: WindowReading> WindowReading for RegistryReader<'_, D> {
 }
 
 impl<D: DisplayAndSpaceReading> DisplayAndSpaceReading for RegistryReader<'_, D> {
-    fn displays(&self) -> Result<Vec<slat_domain::DisplayInfo>, ReadError> {
+    fn displays(&self) -> Result<Vec<slat_platform_api::legacy::DisplayInfo>, ReadError> {
         self.inner.displays()
     }
 

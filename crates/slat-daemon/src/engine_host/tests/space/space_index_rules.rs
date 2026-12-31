@@ -1,7 +1,7 @@
 //! Space Index rules: membership readback, owner display and lower-numbered moves.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
@@ -25,7 +25,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // The first pass classified the window into the visible Space and
     // dispatched the platform move; nothing is committed before readback.
@@ -60,7 +60,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.window_space(LogicalWindowId(2)),
@@ -92,7 +92,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
     assert_eq!(window.space_id, 2);
 
     // Later passes never replay the action.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -118,7 +118,7 @@ fn a_space_index_out_of_range_fails_with_a_diagnostic_and_no_write() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -181,7 +181,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         state.windows.push(scripted_window(2));
         state.window_spaces.insert(WindowId(2), vec![SpaceId(9)]);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // Index 1 is resolved on the window's Owner Display (the second one), so
     // it names Space #8. The focus display would have named Space #1 instead.
@@ -201,7 +201,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(8)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -239,8 +239,11 @@ fn moving_a_container_to_a_lower_numbered_space_moves_instead_of_noop() {
     // Ascending move: Space 1 -> Space 3987 leaves one chain member in each
     // Space, so both now expose the slot-0 Spine leaf id `t:1`.
     assert_eq!(
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(source_space), false),
-        slat_domain::ContainerMoveOutcome::Moved
+        host.move_focused_container_to_space(
+            slat_platform_api::legacy::SpaceTarget::Id(source_space),
+            false
+        ),
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved
     );
 
     world.borrow_mut().space = source_space;
@@ -250,12 +253,14 @@ fn moving_a_container_to_a_lower_numbered_space_moves_instead_of_noop() {
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(1));
     world.borrow_mut().focused_now = Some(WindowId(1));
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(target_space), false);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(target_space),
+        false,
+    );
 
     assert_eq!(
         outcome,
-        slat_domain::ContainerMoveOutcome::Moved,
+        slat_platform_api::legacy::ContainerMoveOutcome::Moved,
         "moving from Space 3987 back to Space 1 must not read as already-in-target"
     );
     let mut target_windows = host.spaces.window_ids_for_space(target_space);

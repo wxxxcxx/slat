@@ -6,13 +6,13 @@ pub(crate) struct DaemonStatusSnapshot {
     pub(crate) version: String,
     pub(crate) tiling_enabled: bool,
     pub(crate) effective_tiling_enabled: bool,
-    pub(crate) pause_reason: Option<slat_domain::PauseReason>,
+    pub(crate) pause_reason: Option<slat_platform_api::legacy::PauseReason>,
     pub(crate) tiled_count: usize,
     pub(crate) floating_count: usize,
-    pub(crate) focused_window_id: Option<slat_domain::WindowId>,
+    pub(crate) focused_window_id: Option<slat_platform_api::legacy::WindowId>,
     /// The display the engine currently treats as the focus display (§3.5).
     /// `null` means the display inventory was unreadable, not "no display".
-    pub(crate) focus_display_id: Option<slat_domain::DisplayId>,
+    pub(crate) focus_display_id: Option<slat_platform_api::legacy::DisplayId>,
     pub(crate) engine_loop: EngineLoopStatus,
     /// The daemon process's own global-hotkey tap state. This is the truth
     /// about whether global chords are intercepted: the CLI's local
@@ -40,7 +40,7 @@ pub(crate) fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
         "tilingEnabled": tiling_enabled,
         "effectiveTilingEnabled": effective_tiling_enabled,
         "pauseReason": pause_reason
-            .map(slat_domain::PauseReason::as_str)
+            .map(slat_platform_api::legacy::PauseReason::as_str)
             .unwrap_or("none"),
         "managedWindows": (tiled_count + floating_count).to_string(),
         "tiledWindows": tiled_count.to_string(),

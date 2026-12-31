@@ -38,7 +38,7 @@ pub(crate) fn probe_focus(
 
     focus = focus_command(
         &mut probe,
-        slat_domain::FocusCommand::Right,
+        slat_platform_api::legacy::FocusCommand::Right,
         focus,
         Some(as_logical(window_b)),
         "right",
@@ -48,7 +48,7 @@ pub(crate) fn probe_focus(
 
     focus = focus_command(
         &mut probe,
-        slat_domain::FocusCommand::Down,
+        slat_platform_api::legacy::FocusCommand::Down,
         focus,
         Some(as_logical(window_c)),
         "down",
@@ -56,7 +56,7 @@ pub(crate) fn probe_focus(
     verify_focus_target(desktop, &writer, window_c, window_ids, "down")?;
     focus = focus_command(
         &mut probe,
-        slat_domain::FocusCommand::Up,
+        slat_platform_api::legacy::FocusCommand::Up,
         focus,
         Some(as_logical(window_b)),
         "up",
@@ -64,7 +64,7 @@ pub(crate) fn probe_focus(
     verify_focus_target(desktop, &writer, window_b, window_ids, "up")?;
     focus = focus_command(
         &mut probe,
-        slat_domain::FocusCommand::Left,
+        slat_platform_api::legacy::FocusCommand::Left,
         focus,
         Some(as_logical(window_a)),
         "left",
@@ -73,7 +73,7 @@ pub(crate) fn probe_focus(
 
     focus = focus_command(
         &mut probe,
-        slat_domain::FocusCommand::Next,
+        slat_platform_api::legacy::FocusCommand::Next,
         focus,
         Some(as_logical(window_b)),
         "next",
@@ -82,7 +82,7 @@ pub(crate) fn probe_focus(
     present_and_verify_no_band(&mut underlay, &probe, "next window")?;
     let _ = focus_command(
         &mut probe,
-        slat_domain::FocusCommand::Prev,
+        slat_platform_api::legacy::FocusCommand::Prev,
         focus,
         Some(as_logical(window_a)),
         "prev",
@@ -104,7 +104,7 @@ pub(crate) fn probe_focus(
 /// the assertion never re-derives the walk it is checking.
 fn focus_command(
     probe: &mut ProbeEngine,
-    command: slat_domain::FocusCommand,
+    command: slat_platform_api::legacy::FocusCommand,
     focus: FocusOwner,
     expected_window: Option<LogicalWindowId>,
     label: &str,
@@ -191,7 +191,7 @@ pub(super) fn verify_focus_target(
         .filter(|window| {
             window
                 .cg_bounds
-                .is_some_and(|bounds| slat_domain::contains_point(bounds, center))
+                .is_some_and(|bounds| slat_platform_api::legacy::contains_point(bounds, center))
         })
         .map(|window| window.id)
         .filter(|window_id| helper_windows.contains(window_id))
@@ -245,7 +245,7 @@ fn wait_for_application_active(
     desktop: &SystemDesktop,
     window_id: WindowId,
     label: &str,
-) -> Result<Option<slat_domain::ProcessId>, ProbeFailure> {
+) -> Result<Option<slat_platform_api::legacy::ProcessId>, ProbeFailure> {
     let pid = read_live_window_fact(desktop, window_id)
         .ok()
         .and_then(|fact| fact.window_record().map(|window| window.pid));
@@ -327,7 +327,7 @@ pub(super) fn present_and_verify_no_band(
     }
     // The daemon's pass after a focus command has no gesture and no maximize,
     // so it presents an empty set for the Space where the focus landed.
-    let surfaces: Vec<slat_domain::BackdropSurface> = Vec::new();
+    let surfaces: Vec<slat_platform_api::legacy::BackdropSurface> = Vec::new();
     underlay.present(probe.spaces.current_space(), &surfaces);
     if underlay.is_visible() || underlay.layer_count() != 0 {
         return Err(ProbeFailure::Failed(format!(

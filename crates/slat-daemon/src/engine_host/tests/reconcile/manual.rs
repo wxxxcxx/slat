@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Ticket 05's event-storm defense: a reconcile with no geometry change calls
 /// no stand-in present at all. The effect-skip keeps every window out of the
@@ -179,7 +179,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
             ratio: 0.32,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let chain_before = current_view(&host.spaces).window_chain().clone();
@@ -456,10 +456,16 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
     let (mut host, world, _) = host_with_state();
     host.start();
     settle_frame_animations(&mut host);
-    let leaf_a = slat_domain::ContainerNode::leaf(slat_domain::NodeId(101), LogicalWindowId(1));
-    let leaf_b = slat_domain::ContainerNode::leaf(slat_domain::NodeId(102), LogicalWindowId(2));
-    let root = slat_domain::ContainerNode::Split {
-        id: slat_domain::NodeId(103),
+    let leaf_a = slat_platform_api::legacy::ContainerNode::leaf(
+        slat_platform_api::legacy::NodeId(101),
+        LogicalWindowId(1),
+    );
+    let leaf_b = slat_platform_api::legacy::ContainerNode::leaf(
+        slat_platform_api::legacy::NodeId(102),
+        LogicalWindowId(2),
+    );
+    let root = slat_platform_api::legacy::ContainerNode::Split {
+        id: slat_platform_api::legacy::NodeId(103),
         orientation: SplitOrientation::Horizontal,
         children: vec![leaf_a.clone(), leaf_b],
         ratios: vec![0.35, 0.65],
@@ -523,7 +529,9 @@ fn a_queued_manual_reconcile_also_rearms_a_clamped_window() {
     world.borrow_mut().clamp_frames_to = Some(clamped);
 
     for _ in 0..8 {
-        host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_window_fact(slat_platform_api::legacy::WindowFactChange::Moved(
+            WindowId(1),
+        ));
         host.on_tick();
     }
     let writes_at_rest = world.borrow().writes;
@@ -566,11 +574,13 @@ fn manual_reconcile_corrects_geometry_after_a_transient_clamp() {
     world.borrow_mut().clamp_frames_to = Some(clamped);
 
     for _ in 0..2 {
-        host.on_window_fact(slat_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_window_fact(slat_platform_api::legacy::WindowFactChange::Moved(
+            WindowId(1),
+        ));
         host.on_tick();
     }
     assert!(diagnostics.0.borrow().iter().any(|event| {
-        event.level == slat_domain::DiagnosticLevel::Error
+        event.level == slat_platform_api::legacy::DiagnosticLevel::Error
             && event.message == "window frame not as requested on consecutive passes"
     }));
     world.borrow_mut().clamp_frames_to = None;

@@ -1,11 +1,11 @@
 //! Presentation bridges for the semantic stand-in port and layout seam.
 
-use crate::legacy::{
+use slat_core::{LogicalWindowId, Rect, SpaceId};
+use slat_platform_api::StandInHostPort;
+use slat_platform_api::legacy::{
     ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation,
     StandInLanding, StandInMode, StandInPresenter,
 };
-use slat_core::{LogicalWindowId, Rect, SpaceId};
-use slat_platform_api::StandInHostPort;
 use std::time::Instant;
 
 /// Bridges the semantic stand-in port to the domain layout seam, so engine

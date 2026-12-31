@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Ticket 06: when the user leaves the animated Space, the transition is
 /// resolved on the next reconcile tick — the handler itself does no extra
@@ -65,7 +65,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
         "the Space switch handler itself issues no write: the resolve rides the reconcile tick"
     );
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         host.presentation.is_idle(),
@@ -124,7 +124,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -155,7 +155,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(4)));
@@ -197,7 +197,10 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     assert!(host.spaces.maximize_for_space(SpaceId(8)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(4)],
+            &[display]
+        ),
         "the exited maximize restores the parked neighbour: {:?}",
         world.borrow().frames[&WindowId(4)]
     );
@@ -210,7 +213,10 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         "the retained Space exits once its display facts become readable"
     );
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "the retried exit restores Space 7's parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -390,7 +396,7 @@ fn explicit_space_switch_keeps_the_departed_space_handles_resident() {
     retained.borrow_mut().clear();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
         SpaceSwitchCommandOutcome::Switched
     );
 
@@ -411,7 +417,7 @@ fn explicit_space_switch_keeps_the_departed_space_handles_resident() {
         .clone();
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(7))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(7))),
         SpaceSwitchCommandOutcome::Switched
     );
 
@@ -438,7 +444,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     let second = WindowId(2);
     let world = TestWorld {
         windows: vec![live_window(first), live_window(second)],
-        window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+        window_limits_availability: slat_platform_api::legacy::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([
             (
                 first,
@@ -553,7 +559,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -609,7 +615,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     let second = WindowId(2);
     let world = TestWorld {
         windows: vec![live_window(first), live_window(second)],
-        window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+        window_limits_availability: slat_platform_api::legacy::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([
             (
                 first,
@@ -724,7 +730,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -869,7 +875,7 @@ fn a_floating_window_stays_visible_to_its_snapshot_worker() {
     host.start();
     assert_eq!(
         host.spaces.add_floating_window(LogicalWindowId(2)),
-        slat_domain::ActiveSpaceOutcome::Applied,
+        slat_platform_api::legacy::ActiveSpaceOutcome::Applied,
         "window 2 leaves the chain for the floating layer"
     );
     assert!(

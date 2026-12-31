@@ -1,8 +1,8 @@
 use super::*;
-use slat_domain::{OffSpaceWindowFacts, PassOrigin, WindowLimits, fill_missing_sizes};
+use domain::{OffSpaceWindowFacts, PassOrigin, WindowLimits, fill_missing_sizes};
+use slat_platform_api::legacy as domain;
 
 /// Result of dispatching a Space move and waiting for live membership.
-///
 /// One implementation serves the container command, the rule follow path and
 /// `rules undo`; the caller decides how a partial/timeout result is reported.
 #[derive(Debug, Clone, Copy)]
@@ -56,7 +56,7 @@ where
         let outcome = if resolved.display.spaces.as_ref().is_some_and(|spaces| {
             spaces
                 .iter()
-                .any(|s| s.id == resolved.space && s.kind == slat_domain::SpaceType::FullscreenApp)
+                .any(|s| s.id == resolved.space && s.kind == domain::SpaceType::FullscreenApp)
         }) {
             ContainerMoveOutcome::TargetSpaceFullscreen
         } else if let Some((container_id, moving_window_id, source_space)) =
@@ -93,8 +93,8 @@ where
     pub(in crate::engine_host) fn mark_moved_windows_background_prelayout(
         &mut self,
         windows: &[LogicalWindowId],
-        source_space: slat_domain::SpaceId,
-        target_space: slat_domain::SpaceId,
+        source_space: domain::SpaceId,
+        target_space: domain::SpaceId,
         captured_facts: &BTreeMap<WindowId, OffSpaceWindowFacts>,
     ) -> bool {
         let displays = match self.desktop.displays() {
@@ -130,7 +130,7 @@ where
 
     pub(in crate::engine_host) fn moved_window_ax_facts(
         &self,
-        source_space: slat_domain::SpaceId,
+        source_space: domain::SpaceId,
         surface: WindowId,
     ) -> Option<OffSpaceWindowFacts> {
         let live = match self.desktop.live_window(surface) {
@@ -270,7 +270,7 @@ where
             container_id,
             moving_window_id,
             source_space,
-            slat_domain::ResolvedSpaceTarget {
+            domain::ResolvedSpaceTarget {
                 display: target_display,
                 space,
             },
@@ -283,8 +283,8 @@ where
         &mut self,
         container_id: ContainerId,
         moving_window_id: LogicalWindowId,
-        source_space: slat_domain::SpaceId,
-        target: slat_domain::ResolvedSpaceTarget,
+        source_space: domain::SpaceId,
+        target: domain::ResolvedSpaceTarget,
         source_display: DisplayInfo,
         follow: bool,
     ) -> ContainerMoveOutcome {
@@ -448,8 +448,8 @@ where
     pub(in crate::engine_host) fn dispatch_space_move_and_readback(
         &self,
         window_ids: &[WindowId],
-        source_space: Option<slat_domain::SpaceId>,
-        target_space: slat_domain::SpaceId,
+        source_space: Option<domain::SpaceId>,
+        target_space: domain::SpaceId,
     ) -> SpaceMoveReadback {
         let dispatch = self.desktop.move_windows_to_space(window_ids, target_space);
         if matches!(

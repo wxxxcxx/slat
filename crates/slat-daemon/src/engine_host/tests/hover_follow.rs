@@ -2,18 +2,18 @@
 
 use super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The handle bar of a Slot from the engine's own placement, so the test never
 /// hardcodes a bar position the engine computes itself.
-fn bar_center(placement: &slat_domain::SlotDragHandlePlacement) -> Point {
+fn bar_center(placement: &slat_platform_api::legacy::SlotDragHandlePlacement) -> Point {
     Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
     )
 }
 
-fn slot_content_center(placement: &slat_domain::SlotDragHandlePlacement) -> Point {
+fn slot_content_center(placement: &slat_platform_api::legacy::SlotDragHandlePlacement) -> Point {
     Point::new(
         placement.slot_rect.origin.x + placement.slot_rect.size.width / 2.0,
         placement.slot_rect.origin.y + placement.slot_rect.size.height / 2.0,
@@ -25,7 +25,7 @@ fn slot_content_center(placement: &slat_domain::SlotDragHandlePlacement) -> Poin
 fn placement_of(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     window_id: WindowId,
-) -> slat_domain::SlotDragHandlePlacement {
+) -> slat_platform_api::legacy::SlotDragHandlePlacement {
     let display = host.target_display().unwrap();
     let space = host.spaces.current_space().unwrap();
     let view = current_view(&host.spaces);
@@ -35,7 +35,7 @@ fn placement_of(
         Some(legacy_surface_to_logical(window_id)),
         view.focus_owner(host.focus_event()),
         display.visible_frame,
-        slat_domain::InteractionPresentationSpec::default(),
+        slat_platform_api::legacy::InteractionPresentationSpec::default(),
     )
     .expect("the Slot exposes a handle")
 }
@@ -136,7 +136,7 @@ fn a_gesture_from_a_non_focused_slots_bar_swaps_that_window() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: bar,
     });

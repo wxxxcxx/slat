@@ -7,20 +7,23 @@ use crate::test_support_ids::legacy_surface_to_logical;
 pub(crate) fn install_slot_drag_tree(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     windows: &[WindowId],
-) -> slat_domain::SlotProfile {
+) -> slat_platform_api::legacy::SlotProfile {
     let config = current_view(&host.spaces).spine_tree().config;
-    let chain = slat_domain::WindowChain::from_entries(
+    let chain = slat_platform_api::legacy::WindowChain::from_entries(
         windows
             .iter()
             .enumerate()
-            .map(|(index, window_id)| slat_domain::WindowChainEntry {
-                window_id: legacy_surface_to_logical(*window_id),
-                first_seen_seq: index as u64,
-            })
+            .map(
+                |(index, window_id)| slat_platform_api::legacy::WindowChainEntry {
+                    window_id: legacy_surface_to_logical(*window_id),
+                    first_seen_seq: index as u64,
+                },
+            )
             .collect(),
     );
-    let profile = slat_domain::SlotProfile::from_ratios(vec![0.31, 0.47, 0.59]).unwrap();
-    let tree = slat_domain::spine_tree(&chain, &profile, config);
+    let profile =
+        slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.31, 0.47, 0.59]).unwrap();
+    let tree = slat_platform_api::legacy::spine_tree(&chain, &profile, config);
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()
@@ -33,7 +36,7 @@ pub(crate) fn install_slot_drag_tree(
 
 pub(crate) fn slot_drag_handle(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
-) -> slat_domain::SlotDragHandlePlacement {
+) -> slat_platform_api::legacy::SlotDragHandlePlacement {
     let display = host.target_display().unwrap();
     let space = host.spaces.current_space().unwrap();
     let view = current_view(&host.spaces);
@@ -42,7 +45,7 @@ pub(crate) fn slot_drag_handle(
         &view.spine_tree(),
         view.focus_owner(host.focus_event()),
         display.visible_frame,
-        slat_domain::InteractionPresentationSpec::default(),
+        slat_platform_api::legacy::InteractionPresentationSpec::default(),
     )
     .expect("the focused tiled Slot exposes a Slot Drag Handle")
 }
@@ -55,20 +58,20 @@ pub(crate) fn run_settled_pass_on_engine(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     space: Option<SpaceId>,
     screen_bounds: Rect,
-) -> slat_domain::LayoutPassReport {
-    let facts = slat_domain::PassFacts {
-        origin: slat_domain::PassOrigin::Background,
-        space_visibility: slat_domain::SpaceVisibility::Visible,
+) -> slat_platform_api::legacy::LayoutPassReport {
+    let facts = slat_platform_api::legacy::PassFacts {
+        origin: slat_platform_api::legacy::PassOrigin::Background,
+        space_visibility: slat_platform_api::legacy::SpaceVisibility::Visible,
         screen_bounds,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
     };
     let focus = host.focus_owner();
     let Some((tree, memory)) = host.spaces.layout_pass_state(space, focus) else {
-        return slat_domain::LayoutPassReport::default();
+        return slat_platform_api::legacy::LayoutPassReport::default();
     };
-    let mut presentation = slat_domain::InstantPresentation;
-    slat_domain::apply_settled_layout_with_transitions(
+    let mut presentation = slat_platform_api::legacy::InstantPresentation;
+    slat_platform_api::legacy::apply_settled_layout_with_transitions(
         &tree,
         facts,
         &host.desktop,
@@ -97,7 +100,7 @@ pub(crate) fn handle_destroyed(events: &RefCell<Vec<String>>) -> bool {
 /// (ADR-0043 §2). This is the delivered fact, not a re-derivation.
 pub(crate) fn last_slot_handle_placement(
     interaction: &RecordingInteraction,
-) -> slat_domain::SlotDragHandlePlacement {
+) -> slat_platform_api::legacy::SlotDragHandlePlacement {
     interaction
         .slot_placements
         .borrow()
@@ -108,7 +111,9 @@ pub(crate) fn last_slot_handle_placement(
 
 /// The handle rect of the focused Slot, per the engine the same way the
 /// presenter derives it.
-pub(crate) fn handle_hit_point(placement: &slat_domain::SlotDragHandlePlacement) -> Option<Point> {
+pub(crate) fn handle_hit_point(
+    placement: &slat_platform_api::legacy::SlotDragHandlePlacement,
+) -> Option<Point> {
     placement.visible_rects.first().map(|rect| {
         Point::new(
             rect.origin.x + rect.size.width / 2.0,

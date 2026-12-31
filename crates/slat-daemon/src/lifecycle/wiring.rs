@@ -15,7 +15,7 @@ use crate::engine_host::{
 use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::profile_store::SlotProfileStore;
 use serde_json::json;
-use slat_domain::{
+use slat_platform_api::legacy::{
     KeyBinding, LayoutConfig, RuleSet, StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 use std::cell::RefCell;
@@ -60,7 +60,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     let sources = assembly.observation_sources(
         Box::new(FileDiagnostics::new(
             run_config.log_path.clone(),
-            slat_domain::DiagnosticCategory::Desktop,
+            slat_platform_api::legacy::DiagnosticCategory::Desktop,
         )),
         wake_signal,
     );
@@ -86,16 +86,16 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     pointer.set_on_pointer_event(Some(Box::new(move |event| {
         if debug_pointer {
             let fields = match &event {
-                slat_domain::PointerEvent::MouseDown { origin, point, .. } => {
+                slat_platform_api::legacy::PointerEvent::MouseDown { origin, point, .. } => {
                     json!({"kind": "down", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
                 }
-                slat_domain::PointerEvent::MouseDragged { origin, point } => {
+                slat_platform_api::legacy::PointerEvent::MouseDragged { origin, point } => {
                     json!({"kind": "drag", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
                 }
-                slat_domain::PointerEvent::MouseMoved { origin, point } => {
+                slat_platform_api::legacy::PointerEvent::MouseMoved { origin, point } => {
                     json!({"kind": "move", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
                 }
-                slat_domain::PointerEvent::MouseUp { origin, point, .. } => {
+                slat_platform_api::legacy::PointerEvent::MouseUp { origin, point, .. } => {
                     json!({"kind": "up", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
                 }
             };
@@ -109,12 +109,13 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         let _ = stage_manager_tx.send(MainThreadInput::StageManager(observation));
     })));
     let backdrop_presentation =
-        slat_domain::BackdropPresentationSpec::from_config(&engine_config.backdrop);
-    let interaction_presentation = slat_domain::InteractionPresentationSpec::default();
+        slat_platform_api::legacy::BackdropPresentationSpec::from_config(&engine_config.backdrop);
+    let interaction_presentation =
+        slat_platform_api::legacy::InteractionPresentationSpec::default();
     let desktop_diagnostics = || {
         FileDiagnostics::new(
             run_config.log_path.clone(),
-            slat_domain::DiagnosticCategory::Desktop,
+            slat_platform_api::legacy::DiagnosticCategory::Desktop,
         )
     };
     // The private input shape is proven once for the process. The Underlay no
@@ -151,7 +152,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     let presenter = assembly.standin_presenter(
         standin_presentation,
         standin_controls,
-        slat_domain::StandInResidentChromeSpec::default(),
+        slat_platform_api::legacy::StandInResidentChromeSpec::default(),
     )?;
     // The snapshot worker extracts the decoded sharp capture on its own thread,
     // so the engine loop only wraps the finished buffer in a `CGImage`.
@@ -161,7 +162,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         assembly.capture(),
         Arc::new(FileDiagnostics::new(
             run_config.log_path.clone(),
-            slat_domain::DiagnosticCategory::Capture,
+            slat_platform_api::legacy::DiagnosticCategory::Capture,
         )),
         Arc::new(DaemonWake(Arc::clone(&wake))),
     );
@@ -183,7 +184,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
         // the `standin-space` diagnostic category owned by `StandInHost`.
         diagnostics: Box::new(FileDiagnostics::new(
             run_config.log_path.clone(),
-            slat_domain::DiagnosticCategory::StandinSpace,
+            slat_platform_api::legacy::DiagnosticCategory::StandinSpace,
         )),
         standin_fade_out_duration_ms: engine_config.standin_fade_out_duration_ms,
     });
@@ -206,7 +207,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     let engine_desktop = assembly.desktop(
         Some(Arc::new(FileDiagnostics::new(
             run_config.log_path.clone(),
-            slat_domain::DiagnosticCategory::Desktop,
+            slat_platform_api::legacy::DiagnosticCategory::Desktop,
         ))),
         Some(Arc::clone(&switch_pending)),
     );
@@ -226,11 +227,11 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
             writer: assembly.writer(),
             diagnostics: FileDiagnostics::new(
                 run_config.log_path.clone(),
-                slat_domain::DiagnosticCategory::Engine,
+                slat_platform_api::legacy::DiagnosticCategory::Engine,
             ),
             desktop_diagnostics: FileDiagnostics::new(
                 run_config.log_path.clone(),
-                slat_domain::DiagnosticCategory::Desktop,
+                slat_platform_api::legacy::DiagnosticCategory::Desktop,
             ),
             observer,
             events,

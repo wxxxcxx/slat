@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::{LogicalWindowId, RuleDecisionLedger};
+use slat_platform_api::legacy::{LogicalWindowId, RuleDecisionLedger};
 
 /// One bounded move-retry episode (Q9). Copied out of the ledger for reads;
 /// mutations go through [`RuleLedgers`]' verbs so the map stays private.

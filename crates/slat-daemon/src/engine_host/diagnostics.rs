@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use slat_domain::{DiagnosticEvent, DiagnosticsReporting};
+use slat_platform_api::legacy::{DiagnosticEvent, DiagnosticsReporting};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,11 +10,14 @@ const SCHEMA: &str = "engine-v1";
 #[derive(Debug, Clone)]
 pub(crate) struct FileDiagnostics {
     path: PathBuf,
-    category: slat_domain::DiagnosticCategory,
+    category: slat_platform_api::legacy::DiagnosticCategory,
 }
 
 impl FileDiagnostics {
-    pub(crate) fn new(path: impl Into<PathBuf>, category: slat_domain::DiagnosticCategory) -> Self {
+    pub(crate) fn new(
+        path: impl Into<PathBuf>,
+        category: slat_platform_api::legacy::DiagnosticCategory,
+    ) -> Self {
         Self {
             path: path.into(),
             category,
@@ -23,12 +26,12 @@ impl FileDiagnostics {
 }
 
 impl DiagnosticsReporting for FileDiagnostics {
-    fn category(&self) -> slat_domain::DiagnosticCategory {
+    fn category(&self) -> slat_platform_api::legacy::DiagnosticCategory {
         self.category
     }
 
-    fn is_enabled(&self, level: slat_domain::DiagnosticLevel) -> bool {
-        level != slat_domain::DiagnosticLevel::Debug
+    fn is_enabled(&self, level: slat_platform_api::legacy::DiagnosticLevel) -> bool {
+        level != slat_platform_api::legacy::DiagnosticLevel::Debug
     }
 
     fn report(&self, event: DiagnosticEvent) {
@@ -65,7 +68,9 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::FileDiagnostics;
-    use slat_domain::{DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting};
+    use slat_platform_api::legacy::{
+        DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+    };
     use std::collections::BTreeMap;
     use std::time::{SystemTime, UNIX_EPOCH};
 

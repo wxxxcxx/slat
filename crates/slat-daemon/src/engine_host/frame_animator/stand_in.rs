@@ -75,19 +75,19 @@ where
     pub(super) fn complete_stand_in_cover(
         &mut self,
         window_id: LogicalWindowId,
-        disposition: slat_domain::CompletionDisposition,
+        disposition: slat_platform_api::legacy::CompletionDisposition,
     ) {
         match disposition {
-            slat_domain::CompletionDisposition::Resident => {
+            slat_platform_api::legacy::CompletionDisposition::Resident => {
                 self.standins
-                    .set_mode(window_id, slat_domain::StandInMode::Resident);
+                    .set_mode(window_id, slat_platform_api::legacy::StandInMode::Resident);
             }
-            slat_domain::CompletionDisposition::Dismissed => {
+            slat_platform_api::legacy::CompletionDisposition::Dismissed => {
                 self.standins.dismiss(window_id);
                 self.standins.unregister_snapshot(window_id);
             }
-            slat_domain::CompletionDisposition::Land
-            | slat_domain::CompletionDisposition::Unknown => {}
+            slat_platform_api::legacy::CompletionDisposition::Land
+            | slat_platform_api::legacy::CompletionDisposition::Unknown => {}
         }
     }
 

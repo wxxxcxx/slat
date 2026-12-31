@@ -1,6 +1,6 @@
 use super::super::parse_bindings;
 use super::support::parse;
-use slat_domain::{
+use slat_platform_api::legacy::{
     DestroySpaceTarget, DisplayId, DisplayTarget, FocusDirection, HotkeyCommand, KeyModifiers,
     LayoutConfig, MoveSpaceTarget, SpaceId, SpaceStep, SpaceTarget,
 };
@@ -11,7 +11,9 @@ fn simple_actions_parse_into_typed_hotkey_commands() {
         parse_bindings(r#"keys = [ { chord = "cmd+alt+h", action = "focusLeft" } ]"#).unwrap();
     assert_eq!(
         bindings[0].command,
-        slat_domain::HotkeyCommand::Focus(slat_domain::FocusCommand::Left)
+        slat_platform_api::legacy::HotkeyCommand::Focus(
+            slat_platform_api::legacy::FocusCommand::Left
+        )
     );
 }
 

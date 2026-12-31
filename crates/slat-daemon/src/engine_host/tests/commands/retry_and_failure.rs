@@ -1,7 +1,7 @@
 //! Bounded retries, refusals and diagnostics for commands that cannot land.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// A command path that changes the Window Chain still applies its geometry in
 /// the same Loop. When a window's facts are unreadable that pass must not
@@ -24,7 +24,7 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
             ratio: 0.4,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     ));
     assert!(
@@ -73,9 +73,9 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
 #[test]
 fn failed_switches_do_not_mutate_engine_state_in_any_mode() {
     for mode in [
-        slat_domain::SpaceSwitchAnimation::System,
-        slat_domain::SpaceSwitchAnimation::Stretch,
-        slat_domain::SpaceSwitchAnimation::Instant,
+        slat_platform_api::legacy::SpaceSwitchAnimation::System,
+        slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
+        slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
     ] {
         for outcome in [SpaceSwitchOutcome::Failed, SpaceSwitchOutcome::Unsupported] {
             let (mut host, world, diagnostics) = host_with_state_and_config(
@@ -99,7 +99,7 @@ fn failed_switches_do_not_mutate_engine_state_in_any_mode() {
             world.borrow_mut().switch_space_outcome = outcome;
 
             assert_eq!(
-                host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(8))),
+                host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8))),
                 SpaceSwitchCommandOutcome::from(outcome),
                 "mode {mode:?}, outcome {outcome:?}"
             );
@@ -119,7 +119,10 @@ fn failed_switches_do_not_mutate_engine_state_in_any_mode() {
                 .skip(reported)
                 .find(|event| event.message == "Space switch failed")
                 .unwrap_or_else(|| panic!("mode {mode:?} outcome {outcome:?} has a diagnostic"));
-            assert_eq!(failure.level, slat_domain::DiagnosticLevel::Error);
+            assert_eq!(
+                failure.level,
+                slat_platform_api::legacy::DiagnosticLevel::Error
+            );
             assert_eq!(
                 failure.fields.get("outcome"),
                 Some(&outcome.as_str().to_string())
@@ -137,12 +140,14 @@ fn follow_failure_after_full_move_keeps_engine_on_source_and_reports_moved_follo
     system_focused(&world, Some(WindowId(1)));
     host.note_focus_event(Some(WindowId(1)));
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
     assert_eq!(
         outcome,
-        slat_domain::ContainerMoveOutcome::MovedFollowFailed
+        slat_platform_api::legacy::ContainerMoveOutcome::MovedFollowFailed
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(
@@ -173,12 +178,14 @@ fn follow_activation_failure_restores_source_space_and_reports_follow_failed() {
     let focused = host.focused_window_id().unwrap();
     world.borrow_mut().reject_activation_for = Some(focused);
 
-    let outcome =
-        host.move_focused_container_to_space(slat_domain::SpaceTarget::Id(SpaceId(8)), true);
+    let outcome = host.move_focused_container_to_space(
+        slat_platform_api::legacy::SpaceTarget::Id(SpaceId(8)),
+        true,
+    );
 
     assert_eq!(
         outcome,
-        slat_domain::ContainerMoveOutcome::MovedFollowFailed
+        slat_platform_api::legacy::ContainerMoveOutcome::MovedFollowFailed
     );
     assert_eq!(host.spaces.current_space(), Some(SpaceId(7)));
     assert_eq!(world.borrow().space, SpaceId(7));
@@ -236,7 +243,7 @@ fn an_unconfirmed_minimize_clears_on_timeout_and_is_diagnosed_as_a_notice() {
             event.message == "standin control action"
                 && event.fields.get("control").map(String::as_str) == Some("minimize")
                 && event.fields.get("action").map(String::as_str) == Some("grace-expired")
-                && event.level == slat_domain::DiagnosticLevel::Notice
+                && event.level == slat_platform_api::legacy::DiagnosticLevel::Notice
         }),
         "a minimize no fact confirmed is a Notice, not an Error"
     );
@@ -268,19 +275,19 @@ fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_p
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
     );
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending),
         "a second unconfirmed readback is still pending"
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -332,7 +339,7 @@ fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_p
     );
 
     // Terminal: no further attempts.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -360,7 +367,7 @@ fn a_slot_action_on_a_non_tiling_window_fails_the_whole_action() {
     dialog.subrole = Some("AXDialog".into());
     dialog.has_titlebar = false;
     desktop.state().borrow_mut().windows.push(dialog);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -402,19 +409,19 @@ fn an_unreadable_readback_still_runs_out_the_bounded_retry() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .unreadable_window_spaces
         .insert(WindowId(2));
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -459,7 +466,7 @@ fn a_refused_follow_keeps_the_confirmed_move_and_never_switches_the_user() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
@@ -470,7 +477,7 @@ fn a_refused_follow_keeps_the_confirmed_move_and_never_switches_the_user() {
         .borrow_mut()
         .space_switch_outcomes
         .push_back(SpaceSwitchOutcome::Unsupported);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -519,7 +526,7 @@ fn a_platform_refusal_or_unsupported_move_fails_the_action_once() {
             .borrow_mut()
             .move_space_outcomes
             .push_back(outcome);
-        host.sync_windows(slat_domain::PassOrigin::Background);
+        host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
         assert_eq!(
             rule_application(&host, WindowId(2)),
@@ -538,7 +545,7 @@ fn a_platform_refusal_or_unsupported_move_fails_the_action_once() {
             Some(SpaceId(1)),
             "a refused write never moves engine membership"
         );
-        host.sync_windows(slat_domain::PassOrigin::Background);
+        host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
         assert_eq!(desktop.state().borrow().space_moves.len(), 1);
     }
 }
@@ -568,7 +575,7 @@ fn an_indeterminate_dispatch_waits_for_readback_like_a_dispatch() {
         .borrow_mut()
         .move_space_outcomes
         .push_back(WindowSpaceMoveOutcome::Indeterminate);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
@@ -579,7 +586,7 @@ fn an_indeterminate_dispatch_waits_for_readback_like_a_dispatch() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -607,7 +614,7 @@ fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     // The write is already dispatched; the facts needed to read it back now
     // fail, which must still spend the bounded retry.
     desktop
@@ -615,9 +622,9 @@ fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
         .borrow_mut()
         .unreadable_live_windows
         .insert(WindowId(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.rule_ledgers
@@ -701,7 +708,7 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(
         host.spaces
             .managed_window_ids()
@@ -750,7 +757,7 @@ fn a_follow_verification_failure_restores_the_source_space() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // A confirmed move is already committed; only the follow verification
     // fails because the live membership read does not answer.

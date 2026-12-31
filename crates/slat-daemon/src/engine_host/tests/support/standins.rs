@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::{LogicalWindowId, StandInMode};
+use slat_platform_api::legacy::{LogicalWindowId, StandInMode};
 
 impl StandInPresenter for TestStandIns {
     fn present(&mut self, stand_in: StandIn, rect: DomainRect, _content: StandInContent) {
@@ -77,7 +77,8 @@ pub(crate) struct RecordingEngineStandIns {
     /// Every `order_in_standin` call, in order.
     pub(crate) order_ins: Rc<RefCell<Vec<LogicalWindowId>>>,
     /// Every direct Space move call: `(logical, target_space)`.
-    pub(crate) space_move_calls: Rc<RefCell<Vec<(LogicalWindowId, slat_domain::SpaceId)>>>,
+    pub(crate) space_move_calls:
+        Rc<RefCell<Vec<(LogicalWindowId, slat_platform_api::legacy::SpaceId)>>>,
     /// Whether the fake platform move/readback succeeds (default false).
     pub(crate) space_move_succeeds: Rc<RefCell<bool>>,
     /// Every zero-flash background Space presentation: (logical, target Space, rect, mode, content).
@@ -85,7 +86,7 @@ pub(crate) struct RecordingEngineStandIns {
         RefCell<
             Vec<(
                 LogicalWindowId,
-                slat_domain::SpaceId,
+                slat_platform_api::legacy::SpaceId,
                 DomainRect,
                 StandInMode,
                 StandInContent,
@@ -155,7 +156,7 @@ impl StandInPresenter for RecordingEngineStandIns {
     fn present_on_space(
         &mut self,
         stand_in: StandIn,
-        target_space: slat_domain::SpaceId,
+        target_space: slat_platform_api::legacy::SpaceId,
         rect: DomainRect,
         mode: StandInMode,
         content: StandInContent,
@@ -185,7 +186,11 @@ impl StandInPresenter for RecordingEngineStandIns {
         }
     }
 
-    fn move_to_space(&mut self, stand_in: StandIn, target_space: slat_domain::SpaceId) -> bool {
+    fn move_to_space(
+        &mut self,
+        stand_in: StandIn,
+        target_space: slat_platform_api::legacy::SpaceId,
+    ) -> bool {
         self.space_move_calls
             .borrow_mut()
             .push((stand_in, target_space));

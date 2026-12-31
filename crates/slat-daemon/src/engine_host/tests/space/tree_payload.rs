@@ -1,7 +1,7 @@
 //! Tree payload identities, namespacing and remembered focus per known Space.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn tree_payload_marks_the_focused_container_only_in_the_space_the_event_names() {

@@ -3,7 +3,7 @@
 //! fail closed, and continuous consumers read only the trace.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 fn scripted_refusals(diagnostics: &RecordingDiagnostics) -> usize {
     diagnostics
@@ -45,8 +45,8 @@ fn an_in_app_focus_switch_makes_the_next_command_act_on_the_new_window() {
     assert_eq!(
         host.execute(EngineCommand::Swap(FocusDirection::Right)),
         EngineCommandResult::Swapped {
-            outcome: slat_domain::ContainerSwapOutcome::Rejected(
-                slat_domain::ContainerSwapRejection::NoNeighbour
+            outcome: slat_platform_api::legacy::ContainerSwapOutcome::Rejected(
+                slat_platform_api::legacy::ContainerSwapRejection::NoNeighbour
             )
         },
         "the swap resolves from the new window (the chain tail), not the old one"
@@ -143,7 +143,7 @@ fn a_vanished_focused_window_follows_the_neighbour_event() {
             .unwrap()
             .spine_tree()
             .find_leaf(LogicalWindowId(1))
-            .map(|(node_id, _)| slat_domain::ContainerId::tiling(node_id)),
+            .map(|(node_id, _)| slat_platform_api::legacy::ContainerId::tiling(node_id)),
         "the Focused Container follows the neighbour the event named"
     );
 }

@@ -1,7 +1,7 @@
 //! Floating rules, migration between Spaces and override rollback.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
@@ -29,7 +29,7 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     let decisions = rule_diagnostics(&diagnostics);
@@ -73,7 +73,7 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
     assert_eq!(window.rule_application.as_deref(), Some("applied"));
 
     // Reconciles do not replay the rule.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 
     // The user toggles it back to Tiled; the rule must not pull it back.
@@ -81,7 +81,7 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
     scripted_focus(&desktop, Some(WindowId(2)));
     host.note_focus_event(Some(WindowId(2)));
     host.execute(EngineCommand::ToggleFloating);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
 }
 
@@ -104,7 +104,7 @@ fn a_floating_window_migrates_as_a_floating_container() {
     panel.subrole = Some("AXDialog".into());
     panel.has_titlebar = false;
     desktop.state().borrow_mut().windows.push(panel);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
 
     desktop
@@ -112,7 +112,7 @@ fn a_floating_window_migrates_as_a_floating_container() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -155,7 +155,7 @@ fn a_failed_space_and_floating_action_rolls_the_floating_override_back() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -168,6 +168,6 @@ fn a_failed_space_and_floating_action_rolls_the_floating_override_back() {
     );
 
     // The next classification is the classifier's, not the rule's.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
 }

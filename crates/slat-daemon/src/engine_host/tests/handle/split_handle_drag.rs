@@ -1,7 +1,7 @@
 //! Split Handle drag: cursor tracking, ratio clamping, cancel and release.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 pub(crate) fn host_with_scripted_store_standins_and_interaction(
     scenario: ScriptedScenario,
@@ -12,7 +12,7 @@ pub(crate) fn host_with_scripted_store_standins_and_interaction(
     let diagnostics = scenario.diagnostics.clone();
     EngineHost::new(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,
@@ -55,12 +55,12 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
     assert_eq!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("two windows expose one split handle");
@@ -69,7 +69,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -86,11 +86,11 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         .profiles
         .get(&SpaceId(1))
         .expect("successful handle release writes the profile");
-    assert!(profile.ratio(0) > slat_domain::DEFAULT_SLOT_RATIO);
+    assert!(profile.ratio(0) > slat_platform_api::legacy::DEFAULT_SLOT_RATIO);
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::NoResetSnapshot,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoResetSnapshot,
         },
         "a successful handle drag invalidates the reset snapshot"
     );
@@ -135,12 +135,17 @@ fn split_handle_drag_tracks_the_cursor_through_sub_threshold_and_merged_ticks() 
     placements.borrow_mut().clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
 
-    fn pill_center_x(placements: &[(SpaceId, Vec<slat_domain::SplitHandlePlacement>)]) -> f64 {
+    fn pill_center_x(
+        placements: &[(
+            SpaceId,
+            Vec<slat_platform_api::legacy::SplitHandlePlacement>,
+        )],
+    ) -> f64 {
         let (space, set) = placements
             .last()
             .expect("the tick published handle geometry");
@@ -197,7 +202,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
             ratio: 0.999,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let sentinel = br#"{ "spaces": { "1": [0.999] } }"#;
@@ -205,7 +210,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
 
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("two windows expose a split handle");
@@ -214,7 +219,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -244,7 +249,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
     settle_frame_animations(&mut host);
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(1)).unwrap().spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("two windows expose a split handle");
@@ -253,7 +258,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -266,7 +271,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
 
     assert_eq!(
         current_view(&host.spaces).slot_profile().ratio(0),
-        slat_domain::DEFAULT_SLOT_RATIO,
+        slat_platform_api::legacy::DEFAULT_SLOT_RATIO,
         "cancel restores the pre-drag profile"
     );
     assert!(
@@ -291,7 +296,7 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -321,7 +326,7 @@ fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     host.apply_current_layout();
     let visible = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("two tiled windows expose one split handle");
@@ -331,7 +336,7 @@ fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -370,7 +375,7 @@ fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -394,10 +399,16 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
     // A second Known Space whose split sits at a quarter of the visible frame:
     // the same pointer is over its handle and over the background Space's first
     // window, so only a projection read of the current Space can find it.
-    let first = slat_domain::ContainerNode::leaf(slat_domain::NodeId(21), LogicalWindowId(3));
-    let second = slat_domain::ContainerNode::leaf(slat_domain::NodeId(22), LogicalWindowId(4));
-    let current_root = slat_domain::ContainerNode::split(
-        slat_domain::NodeId(23),
+    let first = slat_platform_api::legacy::ContainerNode::leaf(
+        slat_platform_api::legacy::NodeId(21),
+        LogicalWindowId(3),
+    );
+    let second = slat_platform_api::legacy::ContainerNode::leaf(
+        slat_platform_api::legacy::NodeId(22),
+        LogicalWindowId(4),
+    );
+    let current_root = slat_platform_api::legacy::ContainerNode::split(
+        slat_platform_api::legacy::NodeId(23),
         SplitOrientation::Horizontal,
         vec![first, second],
         Some(vec![0.25, 0.75]),
@@ -410,7 +421,7 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: pointer,
     });
@@ -452,7 +463,7 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
 }
 
 fn follow_host(
-    limits: &[(u32, slat_domain::WindowLimits)],
+    limits: &[(u32, slat_platform_api::legacy::WindowLimits)],
 ) -> (
     EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
     ScriptedWindowWriter,
@@ -485,14 +496,15 @@ fn follow_host(
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree().clone();
-    let placement = slat_domain::split_handle_placements(&tree, display)
+    let placement = slat_platform_api::legacy::split_handle_placements(&tree, display)
         .into_iter()
         .find(|placement| {
             tree.find_node(placement.split_id)
                 .is_some_and(|node| node.all_leaves().len() == 2)
         })
         .expect("the two-window tree exposes one root Split handle");
-    let horizontal = placement.orientation == slat_domain::SplitOrientation::Horizontal;
+    let horizontal =
+        placement.orientation == slat_platform_api::legacy::SplitOrientation::Horizontal;
     let handle_centre = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
@@ -521,9 +533,11 @@ pub(super) fn axis_point(handle: Point, horizontal: bool, offset: f64) -> Point 
 /// its Resident style and skips the park.
 #[test]
 fn split_handle_drag_start_covers_real_windows_and_skips_resident_park() {
-    use slat_domain::{StandInContent, StandInMode};
-    let resident_limits =
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(4000.0, 4000.0)), None);
+    use slat_platform_api::legacy::{StandInContent, StandInMode};
+    let resident_limits = slat_platform_api::legacy::WindowLimits::from_sizes(
+        Some(slat_platform_api::legacy::Size::new(4000.0, 4000.0)),
+        None,
+    );
     let (mut host, writer, desktop, _state, recording, handle_centre, _horizontal) =
         follow_host(&[(2, resident_limits)]);
     assert!(
@@ -546,7 +560,7 @@ fn split_handle_drag_start_covers_real_windows_and_skips_resident_park() {
         .unwrap();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -623,7 +637,7 @@ fn split_handle_drag_ticks_only_write_stand_in_frames() {
         .clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -682,7 +696,7 @@ fn split_handle_drag_ticks_only_write_stand_in_frames() {
 /// longer fits switches to Resident and is never Unparked.
 #[test]
 fn split_handle_release_unparks_fitting_windows_and_keeps_unfitting_resident() {
-    use slat_domain::{StandInMode, WindowLimits};
+    use slat_platform_api::legacy::{StandInMode, WindowLimits};
     // Initial window 1 is 870pt wide (fits); shrinking it past 40pt leaves
     // less than 850pt, so its release target no longer holds the window.
     let mut min_width = WindowLimits::unconstrained();
@@ -702,7 +716,7 @@ fn split_handle_release_unparks_fitting_windows_and_keeps_unfitting_resident() {
     recording.presentations.borrow_mut().clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -770,7 +784,7 @@ fn split_handle_release_unparks_fitting_windows_and_keeps_unfitting_resident() {
 /// behind; a resident proxy keeps its Resident stand-in without an Unpark.
 #[test]
 fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
-    use slat_domain::StandInMode;
+    use slat_platform_api::legacy::StandInMode;
     let (mut host, writer, _desktop, _state, recording, handle_centre, horizontal) =
         follow_host(&[]);
     let baseline_ratio = current_view(&host.spaces).slot_profile().ratio(0);
@@ -778,7 +792,7 @@ fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
     writer.writes().borrow_mut().clear();
     recording.events.borrow_mut().clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -827,8 +841,10 @@ fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
 
     // A resident proxy stays Resident through a cancelled drag: no Park, no
     // Unpark, and its stand-in remains presented.
-    let resident_limits =
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(4000.0, 4000.0)), None);
+    let resident_limits = slat_platform_api::legacy::WindowLimits::from_sizes(
+        Some(slat_platform_api::legacy::Size::new(4000.0, 4000.0)),
+        None,
+    );
     let (mut host, writer, _desktop, _state, recording, handle_centre, horizontal) =
         follow_host(&[(2, resident_limits)]);
     assert!(recording.presented_windows().contains(&LogicalWindowId(2)));
@@ -836,7 +852,7 @@ fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
     recording.events.borrow_mut().clear();
     recording.modes.borrow_mut().clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });

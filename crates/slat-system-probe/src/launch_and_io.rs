@@ -199,13 +199,13 @@ pub(crate) fn wait_for_window_ids_path(
 pub(crate) fn wait_for_pid_path(
     path: &Path,
     timeout: Duration,
-) -> Result<slat_domain::ProcessId, ProbeFailure> {
+) -> Result<slat_platform_api::legacy::ProcessId, ProbeFailure> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(text) = fs::read_to_string(path)
             && let Ok(pid) = text.trim().parse::<i32>()
         {
-            return Ok(slat_domain::ProcessId(pid));
+            return Ok(slat_platform_api::legacy::ProcessId(pid));
         }
         thread::sleep(Duration::from_millis(25));
     }

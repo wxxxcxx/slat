@@ -1,5 +1,7 @@
-use crate::legacy::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId};
 use crate::window_snapshot::{WindowEnumerationGap, WindowSnapshot};
+use slat_platform_api::legacy::{
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 

@@ -9,7 +9,9 @@ use std::collections::HashMap;
 fn swap_parameters_require_one_unambiguous_form() {
     assert_eq!(
         parse_swap_request(Some(&HashMap::from([("direction".into(), "left".into())]))),
-        Some(SwapRequest::Direction(slat_domain::FocusDirection::Left))
+        Some(SwapRequest::Direction(
+            slat_platform_api::legacy::FocusDirection::Left
+        ))
     );
     assert_eq!(
         parse_swap_request(Some(&HashMap::from([
@@ -17,7 +19,7 @@ fn swap_parameters_require_one_unambiguous_form() {
             ("scope".into(), "window".into()),
         ]))),
         Some(SwapRequest::WindowDirection(
-            slat_domain::FocusDirection::Left
+            slat_platform_api::legacy::FocusDirection::Left
         ))
     );
     assert_eq!(
@@ -26,8 +28,8 @@ fn swap_parameters_require_one_unambiguous_form() {
             ("containerB".into(), "t:2".into())
         ]))),
         Some(SwapRequest::Containers(
-            slat_domain::ContainerId::tiling(slat_domain::NodeId(1)),
-            slat_domain::ContainerId::tiling(slat_domain::NodeId(2)),
+            slat_platform_api::legacy::ContainerId::tiling(slat_platform_api::legacy::NodeId(1)),
+            slat_platform_api::legacy::ContainerId::tiling(slat_platform_api::legacy::NodeId(2)),
         ))
     );
     for mixed in [
@@ -49,16 +51,18 @@ fn swap_parameters_require_one_unambiguous_form() {
 
 #[test]
 fn directional_hotkey_router_request_reaches_the_directional_parser() {
-    let binding = slat_domain::KeyBinding {
-        chord: slat_domain::KeyChord::parse("alt+shift+h").unwrap(),
-        command: slat_domain::HotkeyCommand::Swap(slat_domain::FocusDirection::Left),
+    let binding = slat_platform_api::legacy::KeyBinding {
+        chord: slat_platform_api::legacy::KeyChord::parse("alt+shift+h").unwrap(),
+        command: slat_platform_api::legacy::HotkeyCommand::Swap(
+            slat_platform_api::legacy::FocusDirection::Left,
+        ),
     };
     let request = crate::hotkey_router::request_for_binding(binding, "hotkey");
     assert_eq!(request.typed_method(), Some(RPCMethod::Layout));
     assert_eq!(
         parse_layout_request(request.params.as_ref()),
         Some(LayoutRequest::DirectionalHotkey(
-            slat_domain::FocusDirection::Left
+            slat_platform_api::legacy::FocusDirection::Left
         ))
     );
 }
@@ -70,7 +74,9 @@ fn layout_parameters_are_typed_swap_or_insert_requests() {
             ("operation".into(), "swap".into()),
             ("direction".into(), "left".into()),
         ]))),
-        Some(LayoutRequest::Swap(slat_domain::FocusDirection::Left))
+        Some(LayoutRequest::Swap(
+            slat_platform_api::legacy::FocusDirection::Left
+        ))
     );
     assert_eq!(
         parse_layout_request(Some(&HashMap::from([
@@ -78,7 +84,7 @@ fn layout_parameters_are_typed_swap_or_insert_requests() {
             ("direction".into(), "left".into()),
         ]))),
         Some(LayoutRequest::DirectionalHotkey(
-            slat_domain::FocusDirection::Left
+            slat_platform_api::legacy::FocusDirection::Left
         ))
     );
     assert_eq!(
@@ -88,7 +94,7 @@ fn layout_parameters_are_typed_swap_or_insert_requests() {
             ("slot".into(), "3".into()),
         ]))),
         Some(LayoutRequest::InsertWindow {
-            window_id: slat_domain::WindowId(42),
+            window_id: slat_platform_api::legacy::WindowId(42),
             slot: 3,
         })
     );
@@ -97,7 +103,9 @@ fn layout_parameters_are_typed_swap_or_insert_requests() {
             ("operation".into(), "insert".into()),
             ("edge".into(), "last".into()),
         ]))),
-        Some(LayoutRequest::InsertFocused(slat_domain::ChainEdge::Last))
+        Some(LayoutRequest::InsertFocused(
+            slat_platform_api::legacy::ChainEdge::Last
+        ))
     );
     assert_eq!(
         parse_layout_request(Some(&HashMap::from([
@@ -117,9 +125,18 @@ fn layout_parameters_are_typed_swap_or_insert_requests() {
         Some(LayoutRequest::ProfileReset)
     );
     for (operation, action) in [
-        ("ratioCycle", slat_domain::LayoutRatioAction::Cycle),
-        ("ratioGrow", slat_domain::LayoutRatioAction::Grow),
-        ("ratioShrink", slat_domain::LayoutRatioAction::Shrink),
+        (
+            "ratioCycle",
+            slat_platform_api::legacy::LayoutRatioAction::Cycle,
+        ),
+        (
+            "ratioGrow",
+            slat_platform_api::legacy::LayoutRatioAction::Grow,
+        ),
+        (
+            "ratioShrink",
+            slat_platform_api::legacy::LayoutRatioAction::Shrink,
+        ),
     ] {
         assert_eq!(
             parse_layout_request(Some(&HashMap::from([(

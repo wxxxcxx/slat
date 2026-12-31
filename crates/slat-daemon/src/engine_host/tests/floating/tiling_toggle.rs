@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::{legacy_logical_to_surface, legacy_surface_to_logical};
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Item #131 Fix C's scope: a floating member's removal reflows nothing —
 /// the chain keeps its shape — so the pass neither defers the fill nor
@@ -63,7 +63,7 @@ pub(crate) fn assert_chain_geometry_matches_slots(
             .expect("fixture windows have frames");
         assert_eq!(
             frame,
-            layouts[&slat_domain::spine_leaf_id(slot)],
+            layouts[&slat_platform_api::legacy::spine_leaf_id(slot)],
             "{window_id:?} must accept its recomputed chain-slot geometry"
         );
     }
@@ -228,7 +228,8 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
         let world = TestWorld {
             live_focus_reads: 0,
             windows: vec![live_window(first)],
-            window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+            window_limits_availability:
+                slat_platform_api::legacy::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 first,
                 WindowLimits {
@@ -547,7 +548,7 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
 
     // The user focuses the ignored window and presses the toggle chord.
@@ -574,7 +575,7 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
     );
 
     // A later reconcile keeps the user's choice and does not replay the rule.
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }

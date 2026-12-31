@@ -7,7 +7,7 @@ use crate::engine_host::space::bg_worker::{
     BackgroundSpaceWorker, BgHydrateRequest, BgLayoutWriteRequest, BgSpaceEvent,
 };
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::{LogicalWindowId, OffSpaceWindowFacts, WriteAxes};
+use slat_platform_api::legacy::{LogicalWindowId, OffSpaceWindowFacts, WriteAxes};
 
 #[derive(Default)]
 struct RecordingBgState {
@@ -124,12 +124,12 @@ fn engine_converge_covers_slot_profile_ratio_changes() {
     host.note_focus_event(Some(WindowId(1)));
 
     let result = host.execute(EngineCommand::AdjustLayoutRatio(
-        slat_domain::LayoutRatioAction::Grow,
+        slat_platform_api::legacy::LayoutRatioAction::Grow,
     ));
     assert!(matches!(
         result,
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
         }
     ));
     let expected = expected_tree_layout(&host, WindowId(1));
@@ -213,7 +213,7 @@ fn engine_converge_covers_maximize_and_parks_the_siblings_behind_covers() {
     assert!(matches!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered
         }
     ));
     assert_eq!(
@@ -228,12 +228,12 @@ fn engine_converge_covers_maximize_and_parks_the_siblings_behind_covers() {
         "the engine wrote the maximized frame: {maximized:?} vs {tiled:?}"
     );
     assert!(
-        slat_domain::frame_is_visible(maximized, &[display]),
+        slat_platform_api::legacy::frame_is_visible(maximized, &[display]),
         "the maximized target is on screen: {maximized:?}"
     );
     let sibling = world.borrow().frames[&WindowId(2)];
     assert!(
-        !slat_domain::frame_is_visible(sibling, &[display]),
+        !slat_platform_api::legacy::frame_is_visible(sibling, &[display]),
         "the sibling parks offscreen behind its cover: {sibling:?}"
     );
 }
@@ -242,8 +242,10 @@ fn engine_converge_covers_maximize_and_parks_the_siblings_behind_covers() {
 fn engine_converge_covers_park_proxy_sequences() {
     let (mut host, world, _) = host_with_engine_writes();
     world.borrow_mut().cg_inventory_readable = true;
-    let huge =
-        slat_domain::WindowLimits::from_sizes(Some(slat_domain::Size::new(4000.0, 4000.0)), None);
+    let huge = slat_platform_api::legacy::WindowLimits::from_sizes(
+        Some(slat_platform_api::legacy::Size::new(4000.0, 4000.0)),
+        None,
+    );
     world.borrow_mut().limits.insert(WindowId(1), huge);
     world.borrow_mut().limits.insert(WindowId(2), huge);
     host.start();
@@ -297,7 +299,7 @@ fn engine_converge_respects_rule_floating_windows() {
     world
         .borrow_mut()
         .spaces
-        .insert(id, vec![slat_domain::SpaceId(7)]);
+        .insert(id, vec![slat_platform_api::legacy::SpaceId(7)]);
     world.borrow_mut().frames.insert(id, initial);
     host.on_window_fact_at(
         WindowFactChange::Appeared(id),
@@ -328,7 +330,7 @@ fn engine_converge_covers_visible_space_rebuilds() {
     world
         .borrow_mut()
         .spaces
-        .insert(id, vec![slat_domain::SpaceId(8)]);
+        .insert(id, vec![slat_platform_api::legacy::SpaceId(8)]);
     world
         .borrow_mut()
         .frames
@@ -338,7 +340,7 @@ fn engine_converge_covers_visible_space_rebuilds() {
     host.on_tick_at(t0);
     let writes_before_switch = world.borrow().writes;
 
-    world.borrow_mut().space = slat_domain::SpaceId(8);
+    world.borrow_mut().space = slat_platform_api::legacy::SpaceId(8);
     let _ = host.request_reconcile();
     assert!(
         world.borrow().writes > writes_before_switch,

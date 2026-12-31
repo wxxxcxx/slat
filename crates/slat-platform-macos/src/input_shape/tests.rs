@@ -1,6 +1,6 @@
 use super::skylight::{api, record_capability};
 use super::{ShapeModel, appkit_layer_rect, window_local_rect, window_local_rects};
-use crate::legacy::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect};
+use slat_platform_api::legacy::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect};
 
 #[test]
 fn no_handles_produce_an_empty_shape_that_passes_every_click_through() {

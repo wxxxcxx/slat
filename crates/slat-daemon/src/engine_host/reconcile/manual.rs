@@ -44,12 +44,12 @@ where
             // the whole retry stays inside this one request. Ticket 05: the
             // corrections it applies animate (Q5) — visible-Space changed
             // windows ride the same timeline as a command's layout.
-            let mut sync = self.sync_windows_once(slat_domain::PassOrigin::Reconcile);
+            let mut sync = self.sync_windows_once(slat_platform_api::legacy::PassOrigin::Reconcile);
             for _ in 1..MANUAL_RECONCILE_SYNC_ATTEMPTS {
                 if sync.is_complete() {
                     break;
                 }
-                sync = self.sync_windows_once(slat_domain::PassOrigin::Reconcile);
+                sync = self.sync_windows_once(slat_platform_api::legacy::PassOrigin::Reconcile);
             }
             if !sync.is_complete() {
                 // Still unfinished after the bounded re-read: report it as
@@ -118,9 +118,9 @@ where
                 Ok(spaces) => spaces.unwrap_or_else(|| vec![space]),
                 Err(_) => vec![space],
             };
-            let Some(target) =
-                slat_domain::reanchored_park_frame(parked, &displays, &spaces, corner)
-            else {
+            let Some(target) = slat_platform_api::legacy::reanchored_park_frame(
+                parked, &displays, &spaces, corner,
+            ) else {
                 continue;
             };
             match self.write_reanchored_park(surface, target) {
@@ -170,7 +170,7 @@ where
     fn write_reanchored_park(
         &self,
         window_id: WindowId,
-        target: slat_domain::Rect,
+        target: slat_platform_api::legacy::Rect,
     ) -> Result<(), WindowWriteError> {
         // Item #196: re-anchoring a parked window is a Park write, so the
         // platform suppresses AXEnhancedUserInterface for it. Park already

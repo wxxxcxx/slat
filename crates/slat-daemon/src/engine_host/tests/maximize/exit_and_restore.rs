@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// Maximize's own writes invalidate the AX snapshot. The exit cannot wait for
 /// the next generation (a full capture outlasts the command), so it resolves
@@ -24,7 +24,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(
@@ -51,7 +51,7 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     assert_eq!(
@@ -121,7 +121,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -142,17 +142,17 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
     let parked = world.borrow().frames[&WindowId(1)];
     assert!(
-        !slat_domain::frame_is_visible(parked, &[display]),
+        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
         "the constrained target is parked offscreen: {parked:?}"
     );
     assert!(
-        !slat_domain::rectangles_within_tolerance(slot, parked),
+        !slat_platform_api::legacy::rectangles_within_tolerance(slot, parked),
         "the target never lands in the slot it cannot fit"
     );
     let writes = world
@@ -172,7 +172,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
         presented
             .iter()
             .any(|(window_id, rect, _)| *window_id == LogicalWindowId(1)
-                && slat_domain::rectangles_within_tolerance(slot, *rect)),
+                && slat_platform_api::legacy::rectangles_within_tolerance(slot, *rect)),
         "the cover takes the slot the real window cannot occupy"
     );
     assert!(
@@ -198,7 +198,7 @@ fn maximize_exit_marks_the_layout_deferred_when_windowserver_bounds_are_unreadab
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -207,7 +207,7 @@ fn maximize_exit_marks_the_layout_deferred_when_windowserver_bounds_are_unreadab
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
@@ -240,7 +240,7 @@ fn maximize_exit_retries_a_mismatched_windowserver_frame_without_reporting_defer
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -250,7 +250,7 @@ fn maximize_exit_retries_a_mismatched_windowserver_frame_without_reporting_defer
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
@@ -283,26 +283,26 @@ fn maximize_press_after_exit_uses_the_engine_focus_when_ax_focus_is_unreadable()
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
     // The exit invalidated the AX snapshot the focus read comes from.
     world.borrow_mut().fail_focused_window = true;
     assert!(
-        host.hotkey_should_consume(slat_domain::HotkeyAction::Maximize),
+        host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::Maximize),
         "a stale AX focus read must not hand the chord to the app"
     );
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         },
         "the engine Focus Owner still names the managed target"
     );
@@ -320,7 +320,7 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
     let display = host.target_display().unwrap().visible_frame;
-    let target = slat_domain::maximize_target_rect(
+    let target = slat_platform_api::legacy::maximize_target_rect(
         display,
         host.spaces.config().space_padding,
         host.spaces.config().container_padding,
@@ -331,7 +331,7 @@ fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readba
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert_ne!(
@@ -385,7 +385,7 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
 
@@ -409,12 +409,12 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let parked = world.borrow().frames[&window_id];
     assert!(
-        !slat_domain::frame_is_visible(parked, &[display]),
+        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
         "the standard window is parked while Maximize is active: {parked:?}"
     );
     assert!(
@@ -434,12 +434,12 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     let restored = world.borrow().frames[&window_id];
     assert!(
-        slat_domain::frame_is_visible(restored, &[display]),
+        slat_platform_api::legacy::frame_is_visible(restored, &[display]),
         "exit pulls the already-parked window back even after its subrole changed: {restored:?}"
     );
     assert!(
@@ -460,7 +460,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
     let stand_ins = RecordingEngineStandIns::default();
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -494,7 +494,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let display = host.target_display().unwrap().visible_frame;
@@ -512,7 +512,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
 
@@ -573,7 +573,7 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     let events = stand_ins.events.clone();
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_domain::LayoutPadding {
+            space_padding: slat_platform_api::legacy::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -600,7 +600,7 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let display = host.target_display().unwrap().visible_frame;
@@ -621,7 +621,7 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     let exit_events = events.borrow().clone();

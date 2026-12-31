@@ -1,7 +1,7 @@
 //! What a Split Handle gesture shows and writes, including the release dual path.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
@@ -57,7 +57,7 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
 
     for start in [content_point, titlebar_point] {
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_domain::KeyModifiers::empty(),
+            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: start,
         });
@@ -155,7 +155,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
 
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree().clone();
-    let placements = slat_domain::split_handle_placements(&tree, display);
+    let placements = slat_platform_api::legacy::split_handle_placements(&tree, display);
     let handle = placements
         .iter()
         .find(|placement| {
@@ -193,7 +193,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -266,7 +266,7 @@ fn split_handle_gate_still_closes_and_opens_through_producer_counts() {
     let (mut host, _world, _) = native_press_world();
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.spaces.view(SpaceId(7)).unwrap().spine_tree();
-    let handle = slat_domain::split_handle_placements(&tree, visible)
+    let handle = slat_platform_api::legacy::split_handle_placements(&tree, visible)
         .into_iter()
         .next()
         .expect("two windows expose one split handle");
@@ -275,7 +275,7 @@ fn split_handle_gate_still_closes_and_opens_through_producer_counts() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -335,14 +335,15 @@ pub(crate) fn release_world() -> ReleaseWorld {
 
     let display = host.target_display().unwrap().visible_frame;
     let tree = current_view(&host.spaces).spine_tree().clone();
-    let placement = slat_domain::split_handle_placements(&tree, display)
+    let placement = slat_platform_api::legacy::split_handle_placements(&tree, display)
         .into_iter()
         .find(|placement| {
             tree.find_node(placement.split_id)
                 .is_some_and(|node| node.all_leaves().len() == 2)
         })
         .expect("the two-window tree has one root Split handle");
-    let horizontal = placement.orientation == slat_domain::SplitOrientation::Horizontal;
+    let horizontal =
+        placement.orientation == slat_platform_api::legacy::SplitOrientation::Horizontal;
     let handle_centre = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
@@ -373,7 +374,7 @@ impl ReleaseWorld {
     /// along the ratio axis: the gesture is live with the ratio moved.
     pub(crate) fn arm_and_drag(&mut self, offset: f64) {
         self.host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_domain::KeyModifiers::empty(),
+            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: self.handle_centre,
         });
@@ -404,7 +405,7 @@ fn a_split_handle_drag_covers_and_parks_then_follows_with_stand_in_frames() {
     let mut world = release_world();
     let baseline_ratio = world.ratio();
     world.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: world.handle_centre,
     });
@@ -429,7 +430,7 @@ fn a_split_handle_drag_covers_and_parks_then_follows_with_stand_in_frames() {
             .modes
             .borrow()
             .iter()
-            .all(|(_, mode)| *mode == slat_domain::StandInMode::Transition),
+            .all(|(_, mode)| *mode == slat_platform_api::legacy::StandInMode::Transition),
         "covers start in Transition style"
     );
 
@@ -529,7 +530,7 @@ fn a_settled_pass_after_release_converges_a_drifted_window() {
     let display = world.host.target_display().expect("a display");
     world
         .host
-        .apply_layout_for(&display, slat_domain::PassOrigin::Background);
+        .apply_layout_for(&display, slat_platform_api::legacy::PassOrigin::Background);
 
     let writes = world.writer.writes().borrow().clone();
     assert_eq!(
@@ -668,7 +669,7 @@ fn a_zero_delta_split_handle_release_returns_each_window_to_its_slot() {
     let mut world = release_world();
     let baseline_targets = current_layout_targets(&world.host);
     world.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_domain::KeyModifiers::empty(),
+        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: world.handle_centre,
     });

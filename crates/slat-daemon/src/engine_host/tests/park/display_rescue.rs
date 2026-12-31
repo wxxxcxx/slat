@@ -1,7 +1,7 @@
 //! Rescuing windows parked on an unplugged or changed display.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining_edge() {
@@ -47,7 +47,7 @@ fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining
     assert!(
         diagnostics.0.borrow().iter().skip(before).all(|event| {
             event.fields.get("window") != Some(&"2".to_string())
-                || event.level != slat_domain::DiagnosticLevel::Error
+                || event.level != slat_platform_api::legacy::DiagnosticLevel::Error
         }),
         "a successful rescue is not diagnosed as a failure: {:?}",
         diagnostics
@@ -156,7 +156,10 @@ fn a_refused_parked_rescue_leaves_a_failure_diagnostic_and_keeps_the_old_frame()
         .skip(before)
         .find(|event| event.message == "parked window rescue refused")
         .expect("a rescue that could not be written is not reported as success");
-    assert_eq!(failure.level, slat_domain::DiagnosticLevel::Error);
+    assert_eq!(
+        failure.level,
+        slat_platform_api::legacy::DiagnosticLevel::Error
+    );
     assert_eq!(
         failure.fields.get("window"),
         Some(&"2".to_string()),

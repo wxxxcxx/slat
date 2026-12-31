@@ -1,5 +1,5 @@
-use crate::legacy::{Rect, WindowId};
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
+use slat_platform_api::legacy::{Rect, WindowId};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractionWindowAttributes {

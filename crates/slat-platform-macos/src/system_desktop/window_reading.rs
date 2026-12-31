@@ -3,12 +3,12 @@ use super::spaces::rects_intersect;
 use crate::accessibility;
 use crate::appkit;
 use crate::cg;
-use crate::legacy::{
+use crate::skylight;
+use slat_platform_api::legacy::{
     DisplayAndSpaceReading, DisplayId, FrontmostApplication, LiveWindow, OffSpaceWindowFacts,
     ProcessId, ReadError, Window, WindowFact, WindowFilterOptions, WindowId, WindowLimits,
     WindowLimitsAvailability, WindowReading, fill_missing_sizes,
 };
-use crate::skylight;
 
 impl WindowReading for SystemDesktop {
     fn windows(
@@ -140,7 +140,7 @@ impl WindowReading for SystemDesktop {
     fn live_window_read_now(
         &self,
         window_id: WindowId,
-    ) -> Result<Option<crate::legacy::LiveWindowRead>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::LiveWindowRead>, ReadError> {
         let Some(window) =
             cg::window_record(window_id).map_err(|error| ReadError::Platform(error.to_string()))?
         else {
@@ -155,7 +155,10 @@ impl WindowReading for SystemDesktop {
         // refusing to run.
         let limits = SystemDesktop::live_window_limits(self, &window)
             .unwrap_or_else(|_| WindowLimits::unconstrained());
-        Ok(Some(crate::legacy::LiveWindowRead { live, limits }))
+        Ok(Some(slat_platform_api::legacy::LiveWindowRead {
+            live,
+            limits,
+        }))
     }
 
     fn latest_window_fact(&self, window_id: WindowId) -> Option<WindowFact> {
@@ -170,7 +173,7 @@ impl WindowReading for SystemDesktop {
     fn recent_window_snapshot(
         &self,
         window_id: WindowId,
-    ) -> Option<crate::legacy::RecentWindowSnapshot> {
+    ) -> Option<slat_platform_api::legacy::RecentWindowSnapshot> {
         self.snapshots.recent_window_snapshot(window_id)
     }
 
@@ -233,7 +236,7 @@ impl WindowReading for SystemDesktop {
     /// independent of the AX snapshot generation: restore needs this right
     /// after a write, when that generation is invalid, and it needs it for a
     /// window in another Space that AX cannot enumerate.
-    fn window_server_frame(&self, window_id: WindowId) -> Option<crate::legacy::Rect> {
+    fn window_server_frame(&self, window_id: WindowId) -> Option<slat_platform_api::legacy::Rect> {
         cg::window_description(window_id)
             .ok()
             .flatten()
@@ -254,7 +257,7 @@ impl WindowReading for SystemDesktop {
     fn window_server_windows(
         &self,
         window_ids: &[WindowId],
-    ) -> Result<Vec<crate::legacy::Window>, ReadError> {
+    ) -> Result<Vec<slat_platform_api::legacy::Window>, ReadError> {
         cg::window_descriptions(window_ids)
     }
 
@@ -268,7 +271,7 @@ impl WindowReading for SystemDesktop {
     fn control_capabilities(
         &self,
         window_id: WindowId,
-    ) -> Result<Option<crate::legacy::StandInControlCapabilities>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::StandInControlCapabilities>, ReadError> {
         let Some(pid) = cg::window_description(window_id)
             .map_err(|error| ReadError::Platform(error.to_string()))?
             .map(|window| window.pid)
@@ -281,7 +284,7 @@ impl WindowReading for SystemDesktop {
     fn control_state(
         &self,
         window_id: WindowId,
-    ) -> Result<Option<crate::legacy::WindowControlState>, ReadError> {
+    ) -> Result<Option<slat_platform_api::legacy::WindowControlState>, ReadError> {
         let Some(pid) = cg::window_by_id(window_id)
             .map_err(|error| ReadError::Platform(error.to_string()))?
             .map(|window| window.pid)
@@ -384,7 +387,7 @@ impl WindowReading for SystemDesktop {
                 id: focused.window_id,
                 pid: focused.pid,
                 app_name: None,
-                layer: crate::legacy::WindowLayer::Normal,
+                layer: slat_platform_api::legacy::WindowLayer::Normal,
                 is_on_screen: true,
                 snapshot: None,
                 cg_bounds: None,
@@ -422,7 +425,10 @@ impl WindowReading for SystemDesktop {
         Ok(focused)
     }
 
-    fn window_ids_at(&self, point: crate::legacy::Point) -> Result<Vec<WindowId>, ReadError> {
+    fn window_ids_at(
+        &self,
+        point: slat_platform_api::legacy::Point,
+    ) -> Result<Vec<WindowId>, ReadError> {
         let snapshot = self.snapshots.current()?;
         Ok(snapshot
             .windows
@@ -430,7 +436,7 @@ impl WindowReading for SystemDesktop {
             .filter(|window| {
                 window
                     .cg_bounds
-                    .is_some_and(|bounds| crate::legacy::contains_point(bounds, point))
+                    .is_some_and(|bounds| slat_platform_api::legacy::contains_point(bounds, point))
             })
             .map(|window| window.id)
             .collect())

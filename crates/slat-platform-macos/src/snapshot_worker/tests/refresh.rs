@@ -5,7 +5,7 @@ use super::support::{
     AbsentDesktop, Desktop, Diagnostics, Shot, live, live_without_any_frame, live_without_ax_frame,
     screenshot,
 };
-use crate::legacy::{
+use slat_platform_api::legacy::{
     Capture, CaptureFailure, DiagnosticLevel, Rect, Size, WindowId, WindowScreenshot,
 };
 use std::cell::RefCell;
@@ -666,7 +666,11 @@ fn transparent_screenshot() -> WindowScreenshot {
         data: Vec::new(),
         pixel_width: 2,
         pixel_height: 1,
-        decoded_rgba: Some(crate::legacy::RgbaPixels::new(vec![0u8; 8], 2, 1)),
+        decoded_rgba: Some(slat_platform_api::legacy::RgbaPixels::new(
+            vec![0u8; 8],
+            2,
+            1,
+        )),
     }
 }
 

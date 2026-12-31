@@ -32,7 +32,7 @@ use objc2_core_graphics::{
     CGImageAlphaInfo,
 };
 use objc2_image_io::CGImageDestination;
-use slat_platform_macos::legacy::{
+use slat_platform_api::legacy::{
     LogicalWindowId, Rect, RgbaPixels, StandInContent, StandInControl, StandInControlState,
     StandInControlsPresentation, StandInControlsPresentationSpec, StandInMode,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
@@ -126,7 +126,7 @@ fn main() {
         SystemDesktop::new(),
         StandInPresentationSpec::default(),
         StandInControlsPresentationSpec::default(),
-        slat_platform_macos::legacy::StandInResidentChromeSpec::default(),
+        slat_platform_api::legacy::StandInResidentChromeSpec::default(),
     )
     .expect("stand-in presenter");
 

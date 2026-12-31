@@ -1,9 +1,9 @@
 use super::element::bounded_messaging_timeout;
 use super::limits::{AttributeRead, apply_attribute_read};
-use crate::legacy::{ReadError, Rect, Size, WindowId, WindowWriteError};
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::{NSPoint, NSSize};
+use slat_platform_api::legacy::{ReadError, Rect, Size, WindowId, WindowWriteError};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::time::Duration;

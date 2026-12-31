@@ -7,25 +7,28 @@ pub(crate) const RATIO_SHRINK_OPERATION: &str = "ratioShrink";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwapRequest {
-    Direction(slat_domain::FocusDirection),
-    WindowDirection(slat_domain::FocusDirection),
-    Containers(slat_domain::ContainerId, slat_domain::ContainerId),
+    Direction(slat_platform_api::legacy::FocusDirection),
+    WindowDirection(slat_platform_api::legacy::FocusDirection),
+    Containers(
+        slat_platform_api::legacy::ContainerId,
+        slat_platform_api::legacy::ContainerId,
+    ),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LayoutRequest {
-    Swap(slat_domain::FocusDirection),
-    DirectionalHotkey(slat_domain::FocusDirection),
+    Swap(slat_platform_api::legacy::FocusDirection),
+    DirectionalHotkey(slat_platform_api::legacy::FocusDirection),
     InsertWindow {
-        window_id: slat_domain::WindowId,
+        window_id: slat_platform_api::legacy::WindowId,
         slot: usize,
     },
-    InsertFocused(slat_domain::ChainEdge),
+    InsertFocused(slat_platform_api::legacy::ChainEdge),
     ProfileSet {
         slot: usize,
         ratio: f64,
     },
-    Ratio(slat_domain::LayoutRatioAction),
+    Ratio(slat_platform_api::legacy::LayoutRatioAction),
     ProfileReset,
     ProfileUndoReset,
 }
@@ -37,39 +40,44 @@ pub(crate) fn parse_layout_request(
     match (params.get("operation").map(String::as_str), params.len()) {
         (Some("swap"), 2) => params
             .get("direction")
-            .and_then(|direction| slat_domain::FocusCommand::parse(direction))
-            .and_then(slat_domain::FocusCommand::direction)
+            .and_then(|direction| slat_platform_api::legacy::FocusCommand::parse(direction))
+            .and_then(slat_platform_api::legacy::FocusCommand::direction)
             .map(LayoutRequest::Swap),
         (Some(DIRECTIONAL_HOTKEY_OPERATION), 2) => params
             .get("direction")
-            .and_then(|direction| slat_domain::FocusCommand::parse(direction))
-            .and_then(slat_domain::FocusCommand::direction)
+            .and_then(|direction| slat_platform_api::legacy::FocusCommand::parse(direction))
+            .and_then(slat_platform_api::legacy::FocusCommand::direction)
             .map(LayoutRequest::DirectionalHotkey),
         (Some("insert"), 3) => {
-            let window_id = slat_domain::WindowId(params.get("windowId")?.parse().ok()?);
+            let window_id =
+                slat_platform_api::legacy::WindowId(params.get("windowId")?.parse().ok()?);
             let slot = params.get("slot")?.parse().ok()?;
             Some(LayoutRequest::InsertWindow { window_id, slot })
         }
         (Some("insert"), 2) => match params.get("edge").map(String::as_str) {
-            Some("first") => Some(LayoutRequest::InsertFocused(slat_domain::ChainEdge::First)),
-            Some("last") => Some(LayoutRequest::InsertFocused(slat_domain::ChainEdge::Last)),
+            Some("first") => Some(LayoutRequest::InsertFocused(
+                slat_platform_api::legacy::ChainEdge::First,
+            )),
+            Some("last") => Some(LayoutRequest::InsertFocused(
+                slat_platform_api::legacy::ChainEdge::Last,
+            )),
             _ => None,
         },
         (Some("profileSet"), 3) => {
             let slot = params.get("slot")?.parse().ok()?;
             let ratio = params.get("ratio")?.parse().ok()?;
-            slat_domain::SlotProfile::is_valid_ratio(ratio)
+            slat_platform_api::legacy::SlotProfile::is_valid_ratio(ratio)
                 .then_some(LayoutRequest::ProfileSet { slot, ratio })
         }
-        (Some(RATIO_CYCLE_OPERATION), 1) => {
-            Some(LayoutRequest::Ratio(slat_domain::LayoutRatioAction::Cycle))
-        }
-        (Some(RATIO_GROW_OPERATION), 1) => {
-            Some(LayoutRequest::Ratio(slat_domain::LayoutRatioAction::Grow))
-        }
-        (Some(RATIO_SHRINK_OPERATION), 1) => {
-            Some(LayoutRequest::Ratio(slat_domain::LayoutRatioAction::Shrink))
-        }
+        (Some(RATIO_CYCLE_OPERATION), 1) => Some(LayoutRequest::Ratio(
+            slat_platform_api::legacy::LayoutRatioAction::Cycle,
+        )),
+        (Some(RATIO_GROW_OPERATION), 1) => Some(LayoutRequest::Ratio(
+            slat_platform_api::legacy::LayoutRatioAction::Grow,
+        )),
+        (Some(RATIO_SHRINK_OPERATION), 1) => Some(LayoutRequest::Ratio(
+            slat_platform_api::legacy::LayoutRatioAction::Shrink,
+        )),
         (Some("reset"), 1) => Some(LayoutRequest::ProfileReset),
         (Some("undoReset"), 1) => Some(LayoutRequest::ProfileUndoReset),
         _ => None,
@@ -81,16 +89,16 @@ pub(crate) fn parse_swap_request(params: Option<&HashMap<String, String>>) -> Op
     if params.len() == 1
         && let Some(direction) = params.get("direction")
     {
-        return slat_domain::FocusCommand::parse(direction)
-            .and_then(slat_domain::FocusCommand::direction)
+        return slat_platform_api::legacy::FocusCommand::parse(direction)
+            .and_then(slat_platform_api::legacy::FocusCommand::direction)
             .map(SwapRequest::Direction);
     }
     if params.len() == 2
         && params.get("scope").map(String::as_str) == Some("window")
         && let Some(direction) = params.get("direction")
     {
-        return slat_domain::FocusCommand::parse(direction)
-            .and_then(slat_domain::FocusCommand::direction)
+        return slat_platform_api::legacy::FocusCommand::parse(direction)
+            .and_then(slat_platform_api::legacy::FocusCommand::direction)
             .map(SwapRequest::WindowDirection);
     }
     if params.len() == 2
@@ -108,7 +116,7 @@ pub(crate) fn parse_swap_request(params: Option<&HashMap<String, String>>) -> Op
 pub(crate) fn parse_space_target(
     params: Option<&HashMap<String, String>>,
     allow_follow: bool,
-) -> Option<slat_domain::SpaceTarget> {
+) -> Option<slat_platform_api::legacy::SpaceTarget> {
     let params = params?;
     if params.keys().any(|key| {
         !(matches!(key.as_str(), "direction" | "spaceId" | "index" | "wrap")
@@ -127,25 +135,24 @@ pub(crate) fn parse_space_target(
     let index = params.get("index");
     match (direction, space_id, index) {
         (Some(direction), None, None) => match direction.as_str() {
-            "next" => Some(slat_domain::SpaceTarget::step(
-                slat_domain::SpaceStep::Next,
+            "next" => Some(slat_platform_api::legacy::SpaceTarget::step(
+                slat_platform_api::legacy::SpaceStep::Next,
                 wrap.unwrap_or(false),
             )),
-            "prev" => Some(slat_domain::SpaceTarget::step(
-                slat_domain::SpaceStep::Prev,
+            "prev" => Some(slat_platform_api::legacy::SpaceTarget::step(
+                slat_platform_api::legacy::SpaceStep::Prev,
                 wrap.unwrap_or(false),
             )),
             _ => None,
         },
-        (None, Some(space_id), None) if wrap.is_none() => space_id
-            .parse::<u64>()
-            .ok()
-            .map(|id| slat_domain::SpaceTarget::Id(slat_domain::SpaceId(id))),
+        (None, Some(space_id), None) if wrap.is_none() => space_id.parse::<u64>().ok().map(|id| {
+            slat_platform_api::legacy::SpaceTarget::Id(slat_platform_api::legacy::SpaceId(id))
+        }),
         (None, None, Some(index)) if wrap.is_none() => index
             .parse::<usize>()
             .ok()
             .filter(|index| *index > 0)
-            .map(slat_domain::SpaceTarget::Index),
+            .map(slat_platform_api::legacy::SpaceTarget::Index),
         _ => None,
     }
 }
@@ -153,7 +160,7 @@ pub(crate) fn parse_space_target(
 pub(crate) fn parse_display_target(
     params: Option<&HashMap<String, String>>,
     allow_follow: bool,
-) -> Option<slat_domain::DisplayTarget> {
+) -> Option<slat_platform_api::legacy::DisplayTarget> {
     let params = params?;
     if params.keys().any(|key| {
         !(matches!(key.as_str(), "direction" | "displayId") || allow_follow && key == "follow")
@@ -163,19 +170,21 @@ pub(crate) fn parse_display_target(
     let direction = params.get("direction");
     let display_id = params.get("displayId");
     match (direction, display_id) {
-        (Some(direction), None) => slat_domain::FocusCommand::parse(direction)
-            .and_then(slat_domain::FocusCommand::direction)
-            .map(slat_domain::DisplayTarget::Direction),
-        (None, Some(display_id)) if !display_id.is_empty() => Some(slat_domain::DisplayTarget::Id(
-            slat_domain::DisplayId(display_id.clone()),
-        )),
+        (Some(direction), None) => slat_platform_api::legacy::FocusCommand::parse(direction)
+            .and_then(slat_platform_api::legacy::FocusCommand::direction)
+            .map(slat_platform_api::legacy::DisplayTarget::Direction),
+        (None, Some(display_id)) if !display_id.is_empty() => {
+            Some(slat_platform_api::legacy::DisplayTarget::Id(
+                slat_platform_api::legacy::DisplayId(display_id.clone()),
+            ))
+        }
         _ => None,
     }
 }
 
 pub(crate) fn parse_window_id(
     params: Option<&HashMap<String, String>>,
-) -> Option<slat_domain::WindowId> {
+) -> Option<slat_platform_api::legacy::WindowId> {
     let params = params?;
     if params.keys().any(|key| key != "windowId") {
         return None;
@@ -184,7 +193,7 @@ pub(crate) fn parse_window_id(
         .get("windowId")?
         .parse::<u32>()
         .ok()
-        .map(slat_domain::WindowId)
+        .map(slat_platform_api::legacy::WindowId)
 }
 
 pub(crate) fn parse_follow(params: Option<&HashMap<String, String>>) -> Option<bool> {
@@ -235,9 +244,9 @@ pub(crate) fn parse_floating_move(
 
 pub(crate) fn parse_destroy_space_target(
     params: Option<&HashMap<String, String>>,
-) -> Option<slat_domain::DestroySpaceTarget> {
+) -> Option<slat_platform_api::legacy::DestroySpaceTarget> {
     let Some(params) = params.filter(|params| !params.is_empty()) else {
-        return Some(slat_domain::DestroySpaceTarget::Current);
+        return Some(slat_platform_api::legacy::DestroySpaceTarget::Current);
     };
     if params
         .keys()
@@ -248,22 +257,23 @@ pub(crate) fn parse_destroy_space_target(
     let space_id = params.get("spaceId");
     let index = params.get("index");
     match (space_id, index) {
-        (Some(space_id), None) => space_id
-            .parse::<u64>()
-            .ok()
-            .map(|id| slat_domain::DestroySpaceTarget::SpaceId(slat_domain::SpaceId(id))),
+        (Some(space_id), None) => space_id.parse::<u64>().ok().map(|id| {
+            slat_platform_api::legacy::DestroySpaceTarget::SpaceId(
+                slat_platform_api::legacy::SpaceId(id),
+            )
+        }),
         (None, Some(index)) => index
             .parse::<usize>()
             .ok()
             .filter(|index| *index > 0)
-            .map(slat_domain::DestroySpaceTarget::Index),
+            .map(slat_platform_api::legacy::DestroySpaceTarget::Index),
         _ => None,
     }
 }
 
 pub(crate) fn parse_move_space_target(
     params: Option<&HashMap<String, String>>,
-) -> Option<slat_domain::MoveSpaceTarget> {
+) -> Option<slat_platform_api::legacy::MoveSpaceTarget> {
     let params = params?;
     if params
         .keys()
@@ -274,13 +284,13 @@ pub(crate) fn parse_move_space_target(
     let direction = params.get("direction");
     let index = params.get("index");
     match (direction.map(String::as_str), index) {
-        (Some("prev"), None) => Some(slat_domain::MoveSpaceTarget::Prev),
-        (Some("next"), None) => Some(slat_domain::MoveSpaceTarget::Next),
+        (Some("prev"), None) => Some(slat_platform_api::legacy::MoveSpaceTarget::Prev),
+        (Some("next"), None) => Some(slat_platform_api::legacy::MoveSpaceTarget::Next),
         (None, Some(index)) => index
             .parse::<usize>()
             .ok()
             .filter(|index| *index > 0)
-            .map(slat_domain::MoveSpaceTarget::Index),
+            .map(slat_platform_api::legacy::MoveSpaceTarget::Index),
         _ => None,
     }
 }

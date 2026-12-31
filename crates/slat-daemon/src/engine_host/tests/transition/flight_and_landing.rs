@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_surface_to_logical;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// The live frame and in-screen flight target for the first two managed
 /// windows — the seed input. The target shifts each slot origin left 60pt
@@ -384,7 +384,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     }
     host.on_system_event(SystemEvent::DisplaysChanged);
 
-    host.sync_windows(slat_domain::PassOrigin::DisplayReflow);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::DisplayReflow);
 
     assert!(
         host.presentation.is_idle(),
@@ -483,7 +483,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
         state.displays[0].current_space = Some(SpaceId(1));
         state.current_space = SpaceId(1);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         writer.writes().borrow()[writes_before..].is_empty(),
@@ -598,7 +598,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
         state.displays[0].current_space = Some(SpaceId(2));
         state.current_space = SpaceId(2);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     let writes = writer.writes();
     let resolved = &writes.borrow()[writes_before..];
@@ -689,7 +689,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
         state.displays[0].current_space = Some(SpaceId(2));
         state.current_space = SpaceId(2);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         !host
@@ -790,7 +790,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
         state.displays[0].current_space = Some(SpaceId(2));
         state.current_space = SpaceId(2);
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         !host

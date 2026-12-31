@@ -3,7 +3,7 @@
 
 use super::presenter::SystemStandInPresenter;
 use crate::identity_bridge::legacy_logical_to_surface;
-use crate::legacy::{StandIn, StandInPresenter, WindowId};
+use slat_platform_api::legacy::{StandIn, StandInPresenter, WindowId};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy)]
@@ -65,7 +65,7 @@ pub(super) fn fade_alpha(elapsed: Duration, duration: Duration) -> f64 {
         return 0.0;
     }
     let progress = (elapsed.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
-    let eased = crate::legacy::ease_out_cubic(progress);
+    let eased = slat_platform_api::legacy::ease_out_cubic(progress);
     (1.0 - eased).clamp(0.0, 1.0)
 }
 

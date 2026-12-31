@@ -1,5 +1,5 @@
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 /// How many reconcile ticks a dispatched rule move waits for membership
 /// readback before it fails (Q9: about three dirty ticks).
@@ -205,7 +205,7 @@ where
         );
         fields.insert("outsideLayerScope".into(), outside_layer_scope.to_string());
         self.diagnostics.report(DiagnosticEvent::new(
-            slat_domain::DiagnosticLevel::Notice,
+            slat_platform_api::legacy::DiagnosticLevel::Notice,
             "window rule startup adoption",
             fields,
             BTreeMap::new(),
@@ -220,7 +220,10 @@ where
     /// display filter keeps it to this Visible Space's windows. Only current
     /// facts are used; retained AX facts have no `LiveWindow` entry here
     /// (ADR-0034).
-    fn rule_candidate_live_windows(&self, display: &DisplayInfo) -> Vec<slat_domain::LiveWindow> {
+    fn rule_candidate_live_windows(
+        &self,
+        display: &DisplayInfo,
+    ) -> Vec<slat_platform_api::legacy::LiveWindow> {
         let Ok(windows) = self.desktop.windows(
             WindowFilterOptions::anywhere_any_window(),
             Some(&display.id),
@@ -262,7 +265,7 @@ where
 
     pub(in crate::engine_host) fn evaluate_rule_for_window(
         &mut self,
-        live: &slat_domain::LiveWindow,
+        live: &slat_platform_api::legacy::LiveWindow,
         visible_space: Option<SpaceId>,
     ) {
         let window_id = live.id();
@@ -279,7 +282,8 @@ where
             Ok(bundle_id) => FactValue::Known(bundle_id),
             Err(_) => FactValue::Unknown,
         };
-        let facts = slat_domain::rule_facts_for_live_window(live, bundle_id, first_window);
+        let facts =
+            slat_platform_api::legacy::rule_facts_for_live_window(live, bundle_id, first_window);
         match self.rule_set.evaluate(&facts) {
             RuleEvaluation::NoMatch => {
                 self.rule_ledgers

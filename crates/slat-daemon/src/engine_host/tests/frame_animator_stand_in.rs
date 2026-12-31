@@ -3,7 +3,7 @@
 //! on the engine clock.
 
 use super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 use std::time::{Duration, Instant};
 
 type Host = EngineHost<TestDesktop, TestWriter, TestDiagnostics>;
@@ -279,7 +279,7 @@ fn animation_off_starts_no_stand_in_timeline() {
     let display = host.target_display().expect("display");
     let pass = PassFacts {
         origin: PassOrigin::Command,
-        space_visibility: slat_domain::SpaceVisibility::Visible,
+        space_visibility: slat_platform_api::legacy::SpaceVisibility::Visible,
         screen_bounds: display.visible_frame,
         offscreen_corner: host.spaces.config().offscreen_corner,
         standin_fade_out_duration_ms: 500,
@@ -291,7 +291,7 @@ fn animation_off_starts_no_stand_in_timeline() {
         &pass,
         WindowLimits::unconstrained(),
         false,
-        slat_domain::LayoutChangeKind::TargetChanged,
+        slat_platform_api::legacy::LayoutChangeKind::TargetChanged,
     );
     assert_eq!(decision, PresentationDecision::Write);
     assert!(host.stand_in_frame_animation(LogicalWindowId(1)).is_none());

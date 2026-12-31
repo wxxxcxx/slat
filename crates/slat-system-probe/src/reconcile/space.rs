@@ -13,8 +13,8 @@ const SPACE_PRECONDITION_INTERVAL: Duration = Duration::from_millis(100);
 /// the caller must repair or refuse the fixture instead of waiting for
 /// adoption.
 pub(super) fn shared_helper_space(
-    membership: &[(WindowId, Vec<slat_domain::SpaceId>)],
-) -> Result<slat_domain::SpaceId, String> {
+    membership: &[(WindowId, Vec<slat_platform_api::legacy::SpaceId>)],
+) -> Result<slat_platform_api::legacy::SpaceId, String> {
     let mut spaces = Vec::new();
     for (window_id, window_spaces) in membership {
         if window_spaces.is_empty() {
@@ -45,7 +45,7 @@ pub(super) fn shared_helper_space(
 pub(super) fn helper_space_membership(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-) -> Result<Vec<(WindowId, Vec<slat_domain::SpaceId>)>, ProbeFailure> {
+) -> Result<Vec<(WindowId, Vec<slat_platform_api::legacy::SpaceId>)>, ProbeFailure> {
     window_ids
         .iter()
         .map(|window_id| {
@@ -65,8 +65,8 @@ pub(super) fn helper_space_membership(
 fn wait_for_helper_membership(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-    accept: impl Fn(&[(WindowId, Vec<slat_domain::SpaceId>)]) -> bool,
-) -> Result<Vec<(WindowId, Vec<slat_domain::SpaceId>)>, ProbeFailure> {
+    accept: impl Fn(&[(WindowId, Vec<slat_platform_api::legacy::SpaceId>)]) -> bool,
+) -> Result<Vec<(WindowId, Vec<slat_platform_api::legacy::SpaceId>)>, ProbeFailure> {
     let deadline = Instant::now() + SPACE_PRECONDITION_TIMEOUT;
     loop {
         let membership = helper_space_membership(desktop, window_ids)?;
@@ -128,8 +128,8 @@ pub(super) fn normalize_reconcile_space(
             match desktop.switch_space(
                 target,
                 &display.id,
-                slat_domain::SpaceSwitchAnimation::System,
-                slat_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+                slat_platform_api::legacy::SpaceSwitchAnimation::System,
+                slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
                 None,
             ) {
                 SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
@@ -171,8 +171,8 @@ pub(super) fn normalize_reconcile_space(
                 active.0
             );
             match desktop.move_windows_to_space(window_ids, active) {
-                slat_domain::WindowSpaceMoveOutcome::Dispatched
-                | slat_domain::WindowSpaceMoveOutcome::Indeterminate => {}
+                slat_platform_api::legacy::WindowSpaceMoveOutcome::Dispatched
+                | slat_platform_api::legacy::WindowSpaceMoveOutcome::Indeterminate => {}
                 outcome => {
                     return Err(ProbeFailure::Failed(format!(
                         "reconcile helper Space split could not be repaired ({outcome:?}): {split}"

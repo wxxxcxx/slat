@@ -1,7 +1,7 @@
 //! Profile reflow and persistence, Slot restore and non-writable window states.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_new_session() {
@@ -11,7 +11,7 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
     ));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let store = crate::profile_store::SlotProfileStore::at(&path);
-    let expected_profile = slat_domain::SlotProfile::from_ratios(vec![0.3]).unwrap();
+    let expected_profile = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.3]).unwrap();
     store
         .save(&std::collections::BTreeMap::from([(
             SpaceId(1),
@@ -92,7 +92,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
             ratio: 0.25,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let writes = writer.writes();
@@ -109,32 +109,32 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     drop(writes);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
-        &[0.25, slat_domain::DEFAULT_SLOT_RATIO]
+        &[0.25, slat_platform_api::legacy::DEFAULT_SLOT_RATIO]
     );
 
     let writes_before_reset = writer.writes().borrow().len();
     assert_eq!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     assert!(writer.writes().borrow().len() > writes_before_reset);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
-        &[slat_domain::DEFAULT_SLOT_RATIO; 2]
+        &[slat_platform_api::legacy::DEFAULT_SLOT_RATIO; 2]
     );
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     assert_eq!(store.load().profiles[&SpaceId(1)].ratios()[0], 0.25);
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::NoResetSnapshot,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoResetSnapshot,
         }
     );
 
@@ -144,7 +144,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
             ratio: 0.4,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::Applied,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
         }
     );
     let persisted = store.load().profiles[&SpaceId(1)].clone();
@@ -155,7 +155,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
             ratio: 1.0,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::InvalidRatio,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::InvalidRatio,
         }
     );
     assert_eq!(store.load().profiles[&SpaceId(1)], persisted);
@@ -174,7 +174,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     assert_eq!(
         restarted.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_domain::SlotProfileEditOutcome::NoResetSnapshot,
+            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoResetSnapshot,
         },
         "the in-memory undo snapshot must not survive daemon restart"
     );
@@ -188,8 +188,8 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    let one = slat_domain::SlotProfile::from_ratios(vec![0.2]).unwrap();
-    let two = slat_domain::SlotProfile::from_ratios(vec![0.7]).unwrap();
+    let one = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.2]).unwrap();
+    let two = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.7]).unwrap();
     crate::profile_store::SlotProfileStore::at(&path)
         .save(&std::collections::BTreeMap::from([
             (SpaceId(1), one.clone()),
@@ -396,7 +396,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    let profile = slat_domain::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
+    let profile = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
     host.spaces.set_slot_profile(SpaceId(1), profile.clone());
     host.note_focus_event(Some(WindowId(2)));
     scripted_focus(&desktop, Some(WindowId(2)));

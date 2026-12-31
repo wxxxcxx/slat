@@ -35,7 +35,7 @@ where
             && let Some(displays) = displays.as_deref()
         {
             for (space, display) in self.visible_spaces_from(displays) {
-                if slat_domain::current_space_is_fullscreen(&display) {
+                if slat_platform_api::legacy::current_space_is_fullscreen(&display) {
                     continue;
                 }
                 self.present_split_handles_for_space(space, &display);
@@ -110,7 +110,7 @@ where
             return;
         };
         if let Some(space) = current_space {
-            let visible: BTreeSet<slat_domain::SpaceId> = displays
+            let visible: BTreeSet<slat_platform_api::legacy::SpaceId> = displays
                 .iter()
                 .filter_map(|display| display.current_space)
                 .collect();
@@ -173,7 +173,7 @@ where
                     hovered,
                     focus_owner,
                     display.visible_frame,
-                    slat_domain::InteractionPresentationSpec::default(),
+                    slat_platform_api::legacy::InteractionPresentationSpec::default(),
                 )
             });
         self.present_slot_drag_handle_at(now, current_space, slot_drag_handle, refresh_stack);
@@ -207,11 +207,11 @@ where
         // The maximized border hugs the single-window tiling rect: its layer
         // is the target rect expanded by the border width, inside the padding
         // ring between the window and `visible_frame`.
-        let maximized_border_rect = slat_domain::maximized_border_rect(
+        let maximized_border_rect = slat_platform_api::legacy::maximized_border_rect(
             display.visible_frame,
             tree.config.space_padding,
             tree.config.container_padding,
-            slat_domain::BACKDROP_MAXIMIZED_BORDER_WIDTH,
+            slat_platform_api::legacy::BACKDROP_MAXIMIZED_BORDER_WIDTH,
         );
         let surfaces = backdrop_surfaces(
             &tree,
@@ -233,7 +233,7 @@ where
     fn presentation_display_in(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
         let current_space = self.spaces.current_space();
         current_space
-            .and_then(|space| slat_domain::owner_display(displays, space))
+            .and_then(|space| slat_platform_api::legacy::owner_display(displays, space))
             .or_else(|| displays.iter().find(|display| display.is_active))
             .or_else(|| displays.first())
             .cloned()
@@ -243,7 +243,7 @@ where
     /// pointer reveals, else the revealed Slot Drag Handle, else the arrow.
     pub(in crate::engine_host) fn idle_pointer_cursor_at(
         &self,
-        point: slat_domain::Point,
+        point: slat_platform_api::legacy::Point,
     ) -> PointerCursor {
         // `.scratch/split-divider/spec.md`: only hot-zone pixels no window
         // covers take the resize cursor. A pointer over a covered pixel is

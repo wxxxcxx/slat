@@ -2,7 +2,7 @@
 
 use super::super::*;
 use crate::test_support_ids::legacy_logical_to_surface;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
@@ -16,7 +16,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let parked = world.borrow().frames[&WindowId(2)];
@@ -55,7 +55,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
         "closing the target leaves no residual offscreen effect for the neighbour"
     );
     assert!(
-        slat_domain::frame_is_visible(
+        slat_platform_api::legacy::frame_is_visible(
             world.borrow().frames[&WindowId(2)],
             &[Rect::new(0.0, 0.0, 1_000.0, 800.0)]
         ),
@@ -75,7 +75,7 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -83,7 +83,10 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
 
     assert_eq!(host.graceful_restore(), 0);
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "shutdown must pull Maximize's temporarily parked neighbour back on screen: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -94,7 +97,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
     let world = Rc::new(RefCell::new(TestWorld {
         live_focus_reads: 0,
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
-        window_limits_availability: slat_domain::WindowLimitsAvailability::Unknown,
+        window_limits_availability: slat_platform_api::legacy::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([
             (WindowId(1), WindowLimits::unconstrained()),
             (WindowId(2), WindowLimits::unconstrained()),
@@ -226,7 +229,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         assert_eq!(
             before.execute(EngineCommand::Maximize),
             EngineCommandResult::Maximized {
-                outcome: slat_domain::MaximizeOutcome::Entered,
+                outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
             }
         );
     }
@@ -269,7 +272,7 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     let parked = world.borrow().frames[&WindowId(2)];
@@ -278,18 +281,16 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     assert!(
-        world
-            .borrow()
-            .frames
-            .get(&WindowId(2))
-            .is_none_or(|frame| !slat_domain::frame_is_visible(
+        world.borrow().frames.get(&WindowId(2)).is_none_or(|frame| {
+            !slat_platform_api::legacy::frame_is_visible(
                 *frame,
-                &[host.target_display().unwrap().visible_frame]
-            )),
+                &[host.target_display().unwrap().visible_frame],
+            )
+        }),
         "the refused restore leaves the window outside the visible area"
     );
     assert!(
@@ -334,7 +335,7 @@ fn returning_to_maximized_space_still_restores_its_layout_and_parked_windows() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -358,12 +359,15 @@ fn returning_to_maximized_space_still_restores_its_layout_and_parked_windows() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Exited,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Exited,
         }
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "the Space's parked neighbour is restored on explicit exit: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -381,7 +385,7 @@ fn hiding_the_maximized_target_restores_parked_neighbours() {
     assert_eq!(
         host.execute(EngineCommand::Maximize),
         EngineCommandResult::Maximized {
-            outcome: slat_domain::MaximizeOutcome::Entered,
+            outcome: slat_platform_api::legacy::MaximizeOutcome::Entered,
         }
     );
     assert!(host.spaces.parks_real_window(LogicalWindowId(2)));
@@ -408,7 +412,10 @@ fn hiding_the_maximized_target_restores_parked_neighbours() {
     assert!(host.spaces.maximize_for_space(SpaceId(7)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        slat_platform_api::legacy::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[display]
+        ),
         "hiding the maximized app restores its parked neighbours: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -458,7 +465,7 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
             .and_then(|entry| entry.as_ref())
             .is_some_and(|surfaces| surfaces
                 .iter()
-                .any(|surface| surface.state == slat_domain::BackdropState::Focused)),
+                .any(|surface| surface.state == slat_platform_api::legacy::BackdropState::Focused)),
         "the backdrop pass runs after the adopted focus and carries the focused border"
     );
 }

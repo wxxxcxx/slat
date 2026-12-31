@@ -31,7 +31,7 @@ fn split_snapshot_keeps_the_exact_two_window_subtree() {
         }]
     });
 
-    let snapshot = split_snapshot(&payload, slat_domain::SpaceId(7)).unwrap();
+    let snapshot = split_snapshot(&payload, slat_platform_api::legacy::SpaceId(7)).unwrap();
     assert_eq!(snapshot.window_ids, vec![WindowId(11), WindowId(12)]);
     assert_eq!(snapshot.root["containerId"], "t:9");
 }
@@ -55,7 +55,7 @@ fn split_snapshot_rejects_a_retiled_sibling_tree() {
         }]
     });
 
-    assert!(split_snapshot(&payload, slat_domain::SpaceId(7)).is_err());
+    assert!(split_snapshot(&payload, slat_platform_api::legacy::SpaceId(7)).is_err());
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn target_insertion_preserves_the_existing_leaf_and_incoming_split() {
 
     require_split_inserted_without_retile(
         &payload,
-        slat_domain::SpaceId(8),
+        slat_platform_api::legacy::SpaceId(8),
         &target_before,
         &serde_json::json!({
             "containerId": "t:9",

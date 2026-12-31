@@ -183,7 +183,7 @@ impl SnapshotImageBuffer {
             (now.saturating_duration_since(started).as_secs_f64() / fade.duration.as_secs_f64())
                 .clamp(0.0, 1.0)
         };
-        let eased = crate::legacy::ease_out_cubic(progress);
+        let eased = slat_platform_api::legacy::ease_out_cubic(progress);
         match &fade.kind {
             FadeKind::Appear { incoming } => {
                 set_opacity(&self.slots[*incoming], (eased as f32).clamp(0.0, 1.0));
@@ -262,10 +262,10 @@ mod tests {
 
     #[test]
     fn crossfade_alpha_follows_ease_out_and_terminates() {
-        let eased = crate::legacy::ease_out_cubic(1.0);
+        let eased = slat_platform_api::legacy::ease_out_cubic(1.0);
         assert_eq!(eased, 1.0);
         let alpha = (1.0 * (1.0 - eased as f32)).clamp(0.0, 1.0);
         assert_eq!(alpha, 0.0);
-        assert!(crate::legacy::ease_out_cubic(0.5) > 0.5);
+        assert!(slat_platform_api::legacy::ease_out_cubic(0.5) > 0.5);
     }
 }

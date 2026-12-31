@@ -1,4 +1,4 @@
-use crate::legacy::WindowSpaceMoveOutcome;
+use slat_platform_api::legacy::WindowSpaceMoveOutcome;
 use slat_window_space_worker_protocol::{
     MAX_PROTOCOL_BYTES, WorkerOutcome, WorkerReply, WorkerState,
 };

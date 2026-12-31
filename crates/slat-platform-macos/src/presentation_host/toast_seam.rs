@@ -2,7 +2,7 @@
 //! implementation package's domain presentation spec. Every value crosses
 //! unchanged; only the crate vocabulary differs.
 
-use crate::legacy::{ToastLevel, ToastPresentationSpec, ToastText};
+use slat_platform_api::legacy::{ToastLevel, ToastPresentationSpec, ToastText};
 use slat_platform_api::{ToastColor, ToastEasing, ToastPosition, ToastSpec};
 
 pub(super) fn domain_text(text: &slat_platform_api::ToastText) -> ToastText {
@@ -20,8 +20,8 @@ pub(super) fn domain_text(text: &slat_platform_api::ToastText) -> ToastText {
     }
 }
 
-fn domain_color(color: ToastColor) -> crate::legacy::BackdropColor {
-    use crate::legacy::{BackdropColor, PresentationColor};
+fn domain_color(color: ToastColor) -> slat_platform_api::legacy::BackdropColor {
+    use slat_platform_api::legacy::{BackdropColor, PresentationColor};
     match color {
         ToastColor::None => BackdropColor::None,
         ToastColor::White => BackdropColor::Semantic(PresentationColor::White),
@@ -34,7 +34,7 @@ fn domain_color(color: ToastColor) -> crate::legacy::BackdropColor {
 /// The complete implementation-side spec for one Toast: every semantic
 /// paint value the daemon sent crosses unchanged, with no defaulted fields.
 pub(super) fn domain_spec(spec: &ToastSpec) -> ToastPresentationSpec {
-    use crate::legacy::{ToastEasing as DomainEasing, ToastPosition as DomainPosition};
+    use slat_platform_api::legacy::{ToastEasing as DomainEasing, ToastPosition as DomainPosition};
     let position = match spec.position {
         ToastPosition::TopLeft => DomainPosition::TopLeft,
         ToastPosition::TopCenter => DomainPosition::TopCenter,
@@ -55,13 +55,13 @@ pub(super) fn domain_spec(spec: &ToastSpec) -> ToastPresentationSpec {
         corner_radius: spec.corner_radius,
         padding_x: spec.padding_x,
         padding_y: spec.padding_y,
-        shadow: crate::legacy::ToastShadowSpec {
+        shadow: slat_platform_api::legacy::ToastShadowSpec {
             enabled: spec.shadow.enabled,
             opacity: spec.shadow.opacity,
             radius: spec.shadow.radius,
             offset_y: spec.shadow.offset_y,
         },
-        stroke: crate::legacy::ToastStrokeSpec {
+        stroke: slat_platform_api::legacy::ToastStrokeSpec {
             color: domain_color(spec.stroke.color),
             width: spec.stroke.width,
         },

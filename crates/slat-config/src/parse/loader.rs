@@ -4,7 +4,7 @@ use crate::toml::parse_toml;
 use crate::validate::validate_document;
 use crate::value::ConfigValue;
 use crate::yaml::parse_yaml;
-use slat_domain::{LayoutConfig, RuleSet};
+use slat_platform_api::legacy::{LayoutConfig, RuleSet};
 use std::path::Path;
 
 /// A config front-end supported by the canonical document pipeline.
@@ -96,7 +96,9 @@ pub fn parse_source(source: &str, source_name: &str) -> Result<LayoutConfig, Con
     load_document(source, ConfigFormat::Toml, source_name).map(|document| document.layout)
 }
 
-pub fn parse_bindings(source: &str) -> Result<Vec<slat_domain::KeyBinding>, ConfigError> {
+pub fn parse_bindings(
+    source: &str,
+) -> Result<Vec<slat_platform_api::legacy::KeyBinding>, ConfigError> {
     Ok(parse_source(source, "config.toml")?.key_bindings)
 }
 

@@ -1,7 +1,7 @@
 //! Stand-in rebuild lifecycle: grace, rect mismatches, abandonment and restore.
 
 use super::super::*;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 #[test]
 fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
@@ -51,7 +51,7 @@ fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
         .borrow()
         .iter()
         .filter(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message.starts_with("stand-in Space")
         })
         .cloned()
@@ -162,7 +162,7 @@ fn dismiss_all_and_stop_clear_pending_rebuilds() {
     let events = diagnostics.0.borrow();
     assert!(
         !events.iter().any(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message.starts_with("stand-in Space")
         }),
         "stop must not leave a pending rebuild behind: {events:?}"
@@ -279,10 +279,13 @@ fn a_rect_mismatch_rewrites_the_standin_frame_once_and_never_dismisses() {
 
     let rect_events = standin_rect_events(&diagnostics);
     assert_eq!(rect_events.len(), 1, "{rect_events:?}");
-    assert_eq!(rect_events[0].level, slat_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        rect_events[0].level,
+        slat_platform_api::legacy::DiagnosticLevel::Notice
+    );
     assert_eq!(
         diagnostics.category(),
-        slat_domain::DiagnosticCategory::StandinSpace
+        slat_platform_api::legacy::DiagnosticCategory::StandinSpace
     );
 }
 
@@ -395,7 +398,7 @@ fn a_persistently_clamped_rect_abandons_after_three_failed_rebuilds() {
         .borrow()
         .iter()
         .filter(|event| {
-            event.level == slat_domain::DiagnosticLevel::Error
+            event.level == slat_platform_api::legacy::DiagnosticLevel::Error
                 && event.message == "stand-in Space rebuild abandoned"
         })
         .cloned()
@@ -487,9 +490,9 @@ fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
             rect.size.height,
         ),
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     let presentations_before_rebuild = standins.control_presentations.borrow().len();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         standins
@@ -530,7 +533,7 @@ fn a_closed_window_dismisses_its_standin() {
             ..WindowLimits::unconstrained()
         },
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(
         standins
             .presented
@@ -543,7 +546,7 @@ fn a_closed_window_dismisses_its_standin() {
         .windows
         .retain(|window| window.id() != WindowId(1));
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         !standins
@@ -557,7 +560,7 @@ fn a_closed_window_dismisses_its_standin() {
 #[test]
 fn disabling_the_feature_restores_the_plain_standin() {
     let config = LayoutConfig {
-        standin_controls: slat_domain::StandInControlsConfig { enabled: false },
+        standin_controls: slat_platform_api::legacy::StandInControlsConfig { enabled: false },
         ..LayoutConfig::default()
     };
     let (mut host, world, standins, _diagnostics) = host_with_control_standin(config);
@@ -603,7 +606,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
         "the grace fact is cleared too"
     );
 
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert!(
         !standins
             .presented
@@ -622,7 +625,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
     let reads_before = world.borrow().control_capability_reads;
     world.borrow_mut().windows[0].is_minimized = false;
     host.on_window_fact(WindowFactChange::Restored(WindowId(1)));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert!(
         standins

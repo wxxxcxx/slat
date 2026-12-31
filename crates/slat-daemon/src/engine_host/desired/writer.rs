@@ -6,11 +6,11 @@
 //! writes are recorded as the next desired state instead of being issued
 //! twice; the non-geometry portal actions still reach the implementation.
 
-use slat_domain::{
+use slat_engine::{DesiredWrite, DesiredWriteLeg};
+use slat_platform_api::legacy::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Rect, SpaceId, WindowId,
     WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
-use slat_engine::{DesiredWrite, DesiredWriteLeg};
 use slat_platform_api::{PlaceKind, Reach, WriteAxes};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

@@ -6,7 +6,7 @@
 //! same application and Space inside the pairing window produce a handover.
 //! Ambiguity and events around a Space switch are dropped without guessing.
 
-use slat_domain::{ProcessId, SpaceId, SurfaceId};
+use slat_platform_api::legacy::{ProcessId, SpaceId, SurfaceId};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 

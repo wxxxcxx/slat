@@ -5,7 +5,6 @@ use super::plan::{UnderlayLayer, UnderlayPlan, panel_frame, panel_layer_rect};
 use super::types::{UnderlayError, UnderlayLayerFacts, UnderlayPanelAttributes};
 use crate::cg;
 use crate::interaction_input::{InteractionContentView, ShapeState};
-use crate::legacy::{BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId};
 use crate::overlay::{place_layer, without_implicit_animations};
 use crate::presentation;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
@@ -15,6 +14,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
+use slat_platform_api::legacy::{
+    BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect, SpaceId, WindowId,
+};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;

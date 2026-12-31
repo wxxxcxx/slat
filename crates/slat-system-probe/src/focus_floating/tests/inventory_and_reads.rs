@@ -3,7 +3,7 @@ use super::super::reads::{
     read_on_screen_windows, read_windows_settled,
 };
 use super::helpers::{FakeDesktop, live_window, window};
-use slat_domain::{ProcessId, ReadError, Rect, WindowFilterOptions, WindowId};
+use slat_platform_api::legacy::{ProcessId, ReadError, Rect, WindowFilterOptions, WindowId};
 
 #[test]
 fn a_warming_ax_snapshot_does_not_hide_a_window_server_frame() {

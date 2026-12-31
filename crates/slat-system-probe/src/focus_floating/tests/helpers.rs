@@ -1,5 +1,5 @@
 use super::super::live_ax::{FrameInventory, LiveAxReading};
-use slat_domain::{
+use slat_platform_api::legacy::{
     DisplayId, LiveWindow, Point, ProcessId, ReadError, Rect, Window, WindowFilterOptions,
     WindowId, WindowLayer, WindowLimits, WindowReading,
 };

@@ -9,7 +9,7 @@
 use super::stack::OccluderSnapshot;
 use super::timing::RevealTiming;
 use super::{Gesture, RevealChange, verdict_change};
-use slat_domain::{
+use slat_platform_api::legacy::{
     NodeId, Point, Rect, SPLIT_DIVIDER_EXIT_DELAY, SplitDividerState, SplitHandlePlacement,
 };
 use std::collections::BTreeMap;

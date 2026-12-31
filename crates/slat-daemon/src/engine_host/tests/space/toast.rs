@@ -39,7 +39,7 @@ fn toasts(interaction: &RecordingInteraction) -> Vec<ToastRecord> {
 /// One reconcile pass, as the engine loop runs it: the sync adopts the Space,
 /// the startup seed records it silently, and the native judgement follows.
 fn land_space(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     host.seed_space_toast_if_uninitialized();
     host.present_space_toast_on_space_changed();
 }
@@ -84,7 +84,7 @@ fn a_space_switch_landing_announces_the_strip_position_and_length() {
     );
     assert_eq!(
         shown[0].1,
-        slat_domain::ToastText::new("Space 2 / 4"),
+        slat_platform_api::legacy::ToastText::new("Space 2 / 4"),
         "the text is the Space's position in its display's own strip"
     );
     assert_eq!(
@@ -103,7 +103,7 @@ fn a_shortcut_switch_pre_announces_and_the_landing_does_not_repeat() {
     land_space(&mut host);
 
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(2))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(2))),
         SpaceSwitchCommandOutcome::Switched
     );
     // The hint is out before the switch returned, so it cannot be waiting on
@@ -131,9 +131,9 @@ fn a_refused_shortcut_switch_restores_the_dedupe_edge() {
         toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
     land_space(&mut host);
 
-    world.borrow_mut().switch_space_outcome = slat_domain::SpaceSwitchOutcome::Failed;
+    world.borrow_mut().switch_space_outcome = slat_platform_api::legacy::SpaceSwitchOutcome::Failed;
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(2))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(2))),
         SpaceSwitchCommandOutcome::Failed
     );
     assert_eq!(
@@ -147,9 +147,10 @@ fn a_refused_shortcut_switch_restores_the_dedupe_edge() {
 
     // The refused switch did not move the user: the edge is back on Space 1,
     // so a later successful switch to the same target is still a landing.
-    world.borrow_mut().switch_space_outcome = slat_domain::SpaceSwitchOutcome::Switched;
+    world.borrow_mut().switch_space_outcome =
+        slat_platform_api::legacy::SpaceSwitchOutcome::Switched;
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(2))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(2))),
         SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
@@ -169,8 +170,9 @@ fn a_refused_shortcut_switch_leaves_the_native_landing_owed() {
         toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
     land_space(&mut host);
 
-    world.borrow_mut().switch_space_outcome = slat_domain::SpaceSwitchOutcome::Unsupported;
-    host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(2)));
+    world.borrow_mut().switch_space_outcome =
+        slat_platform_api::legacy::SpaceSwitchOutcome::Unsupported;
+    host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(2)));
     {
         let mut world = world.borrow_mut();
         world.displays = vec![single_display_with_strip(&[1, 2], 2)];
@@ -194,7 +196,7 @@ fn a_shortcut_noop_draws_nothing() {
         toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
     land_space(&mut host);
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(1))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(1))),
         SpaceSwitchCommandOutcome::Noop
     );
     assert!(
@@ -237,9 +239,9 @@ fn a_refused_switch_before_seeding_still_lets_the_next_landing_draw() {
     // real landing as a "first observation".
     let (mut host, world, interaction) =
         toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
-    world.borrow_mut().switch_space_outcome = slat_domain::SpaceSwitchOutcome::Failed;
+    world.borrow_mut().switch_space_outcome = slat_platform_api::legacy::SpaceSwitchOutcome::Failed;
     assert_eq!(
-        host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(2))),
+        host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(2))),
         SpaceSwitchCommandOutcome::Failed
     );
     assert_eq!(
@@ -272,8 +274,9 @@ fn a_superseded_switch_keeps_the_newest_announced_edge() {
     let (mut host, world, interaction) =
         toast_host(vec![single_display_with_strip(&[1, 2], 1)], SpaceId(1));
     land_space(&mut host);
-    world.borrow_mut().switch_space_outcome = slat_domain::SpaceSwitchOutcome::Superseded;
-    host.switch_space_target(slat_domain::SpaceTarget::Id(SpaceId(2)));
+    world.borrow_mut().switch_space_outcome =
+        slat_platform_api::legacy::SpaceSwitchOutcome::Superseded;
+    host.switch_space_target(slat_platform_api::legacy::SpaceTarget::Id(SpaceId(2)));
     // The gesture was posted but a newer request owns the visible outcome.
     // The edge stays on the target: its own landing must not draw again.
     {
@@ -329,7 +332,7 @@ fn the_hint_counts_the_strip_not_the_engine_known_spaces() {
     assert_eq!(shown.len(), 1, "one Toast per landing: {shown:?}");
     assert_eq!(
         shown[0].1,
-        slat_domain::ToastText::new("Space 2 / 2"),
+        slat_platform_api::legacy::ToastText::new("Space 2 / 2"),
         "the total is the strip's length, never the Known Spaces count"
     );
 }
@@ -367,13 +370,13 @@ fn the_toast_lands_on_the_new_spaces_display_panel() {
     {
         let mut world = world.borrow_mut();
         world.displays[1].spaces = Some(vec![
-            slat_domain::SpaceInfo {
+            slat_platform_api::legacy::SpaceInfo {
                 id: SpaceId(8),
-                kind: slat_domain::SpaceType::UserDesktop,
+                kind: slat_platform_api::legacy::SpaceType::UserDesktop,
             },
-            slat_domain::SpaceInfo {
+            slat_platform_api::legacy::SpaceInfo {
                 id: SpaceId(9),
-                kind: slat_domain::SpaceType::UserDesktop,
+                kind: slat_platform_api::legacy::SpaceType::UserDesktop,
             },
         ]);
         world.displays[1].current_space = Some(SpaceId(8));
@@ -387,7 +390,7 @@ fn the_toast_lands_on_the_new_spaces_display_panel() {
     assert_eq!(shown[0].0, DisplayId("right".into()));
     assert_eq!(
         shown[0].1,
-        slat_domain::ToastText::new("Space 1 / 2"),
+        slat_platform_api::legacy::ToastText::new("Space 1 / 2"),
         "the ordinal reads the right display's strip"
     );
     assert_eq!(

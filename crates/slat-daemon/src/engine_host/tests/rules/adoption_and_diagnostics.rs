@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::dump_rule_source;
-use slat_domain::LogicalWindowId;
+use slat_platform_api::legacy::LogicalWindowId;
 
 // ---- Window rules: startup adoption (ticket 06) -------------------------
 
@@ -23,7 +23,7 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // The window existed before the daemon started, and the rule dispatched a
     // move for it exactly like it would for a new window.
@@ -52,7 +52,7 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
@@ -63,8 +63,8 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
     );
 
     // One Decision, never replayed: later ticks do not dispatch again.
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 
     let explain = host.explain_rule_window(WindowId(1));
@@ -95,7 +95,7 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // The safe default: an existing window never enters the rule pipeline.
     assert_eq!(
@@ -119,7 +119,7 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.spaces.rule_class_override(LogicalWindowId(2)),
         Some(WindowClass::Ignored)
@@ -160,7 +160,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         host.spaces.rule_class_override(LogicalWindowId(1)),
@@ -205,7 +205,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
         // visible; ADR-0034 gives it current facts at that point.
         state.windows[1].window.is_on_screen = true;
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         host.rule_ledgers.decisions.get(LogicalWindowId(2)),
         Some(&RuleDecision::NotAdopted)
@@ -248,7 +248,7 @@ fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -276,7 +276,7 @@ fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
         state.windows[0].is_minimized = false;
         state.windows[0].window.is_on_screen = true;
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))]
@@ -286,12 +286,12 @@ fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves.len(),
         1,
@@ -324,7 +324,7 @@ fn adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden() {
         )]),
     );
     host.start();
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -342,7 +342,7 @@ fn adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden() {
         state.windows[0].is_hidden = false;
         state.windows[0].window.is_on_screen = true;
     }
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))]
@@ -371,7 +371,7 @@ fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
@@ -380,13 +380,13 @@ fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     // Episode 2: a move that never confirms ends in exactly one failure.
     desktop
@@ -395,11 +395,11 @@ fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
         .windows
         .push(scripted_window(3));
     for _ in 0..3 {
-        host.sync_windows(slat_domain::PassOrigin::Background);
+        host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
     }
     // Repeated ticks add no diagnostic.
-    host.sync_windows(slat_domain::PassOrigin::Background);
-    host.sync_windows(slat_domain::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
+    host.sync_windows(slat_platform_api::legacy::PassOrigin::Background);
 
     let decisions = rule_diagnostics(&diagnostics);
     let rendered = decisions
