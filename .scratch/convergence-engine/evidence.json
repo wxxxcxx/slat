@@ -1,0 +1,132 @@
+{
+  "schema": "slat-convergence-engine-evidence-v1",
+  "runtime_commit": "067fefd76fd05fd439940a441ab2e2aacc139516",
+  "outcome": "deterministic PASS; real-machine 待人工验收",
+  "crates_slat_domain_exists": false,
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "log": "/tmp/ws-09b.log"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "log": "/tmp/check-09c.log"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS",
+      "log": "/tmp/09-test-fast.log"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS",
+      "log": "/tmp/09-test-contract.log"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS",
+      "log": "/tmp/09-test-e2e-b.log"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS",
+      "log": "/tmp/09-build.log"
+    }
+  ],
+  "deterministic_notes": [
+    "workspace tests and Swift App tests passed via test-fast",
+    "IPC contract checks passed via test-contract",
+    "Rust-only UDS/CLI and staged Swift App E2E passed via test-e2e",
+    "staged product built at .build/product"
+  ],
+  "real_machine": {
+    "status": "待人工验收",
+    "baseline": "见 .scratch/convergence-engine/baseline-smoke.md；已知基线失败 RM-PERF-003 / RM-PERF-002 / RM-INPUT-002 不在本票写成通过",
+    "idle_cpu_baseline": "UNVERIFIED（基线 smoke 的 RM-PERF-003 失败，未取得 15s daemon + WindowServer CPU 基线值）",
+    "switch_steps": "先退出旧 daemon 并确认无外部 daemon 占用 socket；使用同一 profiles.json / config.toml 与相同桌面状态启动 .build/product/slat run；按清单逐项人工验收并记录",
+    "items": [
+      {
+        "name": "开窗/关窗",
+        "status": "待人工验收"
+      },
+      {
+        "name": "切 Space",
+        "status": "待人工验收"
+      },
+      {
+        "name": "Maximize",
+        "status": "待人工验收"
+      },
+      {
+        "name": "方向导航",
+        "status": "待人工验收"
+      },
+      {
+        "name": "浮动切换",
+        "status": "待人工验收"
+      },
+      {
+        "name": "拖拽吸附",
+        "status": "待人工验收"
+      },
+      {
+        "name": "拖拽吸附延迟（回声治理冒烟）",
+        "status": "待人工验收"
+      },
+      {
+        "name": "快速连发命令（回声治理冒烟）",
+        "status": "待人工验收"
+      },
+      {
+        "name": "视频播放（回声治理冒烟）",
+        "status": "待人工验收"
+      },
+      {
+        "name": "空闲 CPU（15s daemon + WindowServer CPU + 停 daemon 基线，3 次取中位）",
+        "status": "待人工验收；基线 UNVERIFIED"
+      },
+      {
+        "name": "替身飞行与打断续飞",
+        "status": "待人工验收"
+      },
+      {
+        "name": "替身 fade",
+        "status": "待人工验收"
+      },
+      {
+        "name": "toast 生命周期",
+        "status": "待人工验收"
+      },
+      {
+        "name": "underlay",
+        "status": "待人工验收"
+      },
+      {
+        "name": "overlay affinity",
+        "status": "待人工验收"
+      },
+      {
+        "name": "Space 切换动画",
+        "status": "待人工验收"
+      },
+      {
+        "name": "最小化/全屏退出",
+        "status": "待人工验收"
+      },
+      {
+        "name": "浮动窗拖拽",
+        "status": "待人工验收"
+      },
+      {
+        "name": "热键吞键/放行",
+        "status": "待人工验收"
+      },
+      {
+        "name": "约束受限居中/最小尺寸替身/软约束配置",
+        "status": "待人工验收"
+      }
+    ]
+  }
+}

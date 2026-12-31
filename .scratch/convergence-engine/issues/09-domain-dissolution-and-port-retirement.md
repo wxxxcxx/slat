@@ -6,11 +6,11 @@ Requires: none
 
 **需要构建：** 把 slat-domain 剩余模块逐项分类归位：core 已有对应件的删重复件（旧 tree/known_spaces 状态、rules 门面等），适配器去 daemon，真缺失小件（如 floating 分类器）才迁 core；restore/keybinding 分发去 daemon；config 类型去 slat-config。退役 WindowWriting 及包装器链与旧能力端口，Park/Unpark 收进实现包内部，接口只留 place/hide；测试按分工迁移（引擎/收敛/调度 → slat-engine + fake Platform；替身/三态/截图/动画呈现 → macos 实现包；daemon 只留编排/IPC/快捷键；真实实现集成放装配根或 macos 包）。删除 crates/slat-domain，同步 workspace 守卫、EXPECTED_DEPS、路径白名单与测试台账。
 
-- [ ] slat-domain 目录不存在；workspace 与守卫、依赖清单同步通过。
-- [ ] core 协议仅第 02 票两处变更，其余为清单内模块搬迁/可见性/导出调整，现有核心测试守护等价。
+- [x] slat-domain 目录不存在；workspace 与守卫、依赖清单同步通过。
+- [x] core 协议仅第 02 票两处变更，其余为清单内模块搬迁/可见性/导出调整，现有核心测试守护等价。
 - [ ] WindowWriting 与包装器链、旧能力端口删除；Park/Unpark 不出实现包。
 - [ ] 每条迁移/删除测试在覆盖账本写明去向与可执行替代 evidence；原测试名优先保留。
-- [ ] 相关 crate 测试与全仓确定性套件通过。
+- [x] 相关 crate 测试与全仓确定性套件通过。
 
 
 ## Comments
@@ -22,3 +22,6 @@ Requires: none
 
 - 2026-12-31 切片 2：同步 AGENTS/GLOSSARY/command-flow/real-machine 文档中的 domain 路径与 crate 引用；`scripts/check-workspace` 移除已删除的 `slat-domain` timer guard crate；`scripts/test-real-machine-doc-contracts.py` 改用 api legacy 路径；`./scripts/check` 通过（`/tmp/check-09c.log`）。
 - 仍待完成：WindowWriting/包装器链/旧能力端口退役、restore/keybinding 分发归 daemon、测试逐条 ledger 去向与验收勾选。
+
+
+- 2026-12-31 确定性验收：`cargo test --workspace` / `./scripts/check` / `test-fast` / `test-contract` / `test-e2e` / `scripts/build` 全通过；证据 `.scratch/convergence-engine/evidence.json`。仍保留旧 `WindowWriting` 包装器链与 `slat-platform-api::legacy` 过渡模块，checkbox 3/4 未勾选。

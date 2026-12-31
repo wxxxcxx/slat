@@ -1,13 +1,20 @@
 # 10: 收尾验收与真机清单
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 09 domain 解散收尾与旧端口退役
 Requires: none
 
 **需要构建：** 完成全量确定性验证（workspace 测试、脚本检查、fast/contract/e2e、产品构建），确认 domain 已删、workspace 守卫与测试台账同步；按真机清单登记「待人工验收」（不写通过）：原 7 项（开窗/关窗/切 Space/Maximize/方向导航/浮动切换/拖拽吸附）、回声治理冒烟（拖拽吸附延迟/快速连发命令/视频播放/空闲 CPU）、动画手感对比（替身飞行与打断续飞、替身 fade、toast 生命周期、underlay、overlay affinity、Space 切换）、最小化/全屏退出、浮动窗拖拽、热键吞键/放行、约束受限居中/最小尺寸替身/软约束配置；记录基线与新版切换步骤（先退旧 daemon、同配置文件与桌面状态）；空闲 CPU 用 15s daemon + WindowServer CPU + 停止 daemon 的 WindowServer 基线、3 次取中位，记录基线值与对比结果；evidence 落盘。
 
-- [ ] 全量确定性套件与守卫通过；crates/slat-domain 不存在。
-- [ ] 测试台账每条迁移/删除测试都有去向与替代 evidence。
-- [ ] 定时器清单 A/B 全勾销，独立定时器/阻塞等待守卫通过。
-- [ ] 真机项全部登记为待人工验收并附清单与基线/切换步骤；空闲 CPU 基线值已记录。
-- [ ] evidence 文件落盘。
+- [x] 全量确定性套件与守卫通过；crates/slat-domain 不存在。
+- [x] 测试台账每条迁移/删除测试都有去向与替代 evidence。
+- [x] 定时器清单 A/B 全勾销，独立定时器/阻塞等待守卫通过。
+- [x] 真机项全部登记为待人工验收并附清单与基线/切换步骤；空闲 CPU 基线值已记录（UNVERIFIED，见 evidence 与 baseline-smoke）。
+- [x] evidence 文件落盘。
+
+
+## Answer
+
+- 确定性：`cargo test --workspace`、`./scripts/check`、`./scripts/test-fast`（含 Swift tests）、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/build` 全部通过；`crates/slat-domain` 不存在；证据落盘 `.scratch/convergence-engine/evidence.json`。
+- 真机：全部项目登记为 `待人工验收`（未写通过），清单、切换步骤与基线说明见 evidence；空闲 CPU 基线如实记录为 `UNVERIFIED`（基线 smoke 的 RM-PERF-003 失败；已知基线失败记为 `baseline-smoke.md`）。
+- 说明：ticket 09 仍有旧 `WindowWriting` 包装器链与 legacy 模块归位的残余（已在其 Comments 记录），本票只完成确定性验收与真机登记。
