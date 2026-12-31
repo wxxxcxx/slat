@@ -1,6 +1,6 @@
 {
   "schema": "slat-convergence-engine-evidence-v1",
-  "runtime_commit": "067fefd76fd05fd439940a441ab2e2aacc139516",
+  "runtime_commit": "b417858d",
   "outcome": "deterministic PASS; real-machine 待人工验收",
   "crates_slat_domain_exists": false,
   "commands": [
@@ -33,6 +33,11 @@
       "command": "./scripts/build",
       "status": "PASS",
       "log": "/tmp/09-build.log"
+    },
+    {
+      "command": "./scripts/check (final)",
+      "status": "PASS",
+      "log": "/tmp/check-09-final.log"
     }
   ],
   "deterministic_notes": [
