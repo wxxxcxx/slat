@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod control_grace;
 mod controls;
 mod key_modifiers;
 mod observation;
@@ -20,6 +21,7 @@ mod standin_host_forwarding_rc;
 mod window;
 
 pub use capture::{RgbaPixels, WindowScreenshot};
+pub use control_grace::{ControlFallback, ControlGrace, PendingControlAction};
 pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};
 pub use key_modifiers::KeyModifiers;
 pub use observation::{

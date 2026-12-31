@@ -152,6 +152,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-engine/src/timeline.rs"),
     Path("crates/slat-engine/src/write_settlement.rs"),
     Path("crates/slat-platform-api/src/capture.rs"),
+    Path("crates/slat-platform-api/src/control_grace.rs"),
     Path("crates/slat-platform-api/src/controls.rs"),
     Path("crates/slat-platform-api/src/key_modifiers.rs"),
     Path("crates/slat-platform-api/src/observation.rs"),
@@ -483,6 +484,7 @@ EXPECTED_PUBLIC_FACADE = {
     "slat-cli": {"pub fn run(args: &[String]) -> i32 {"},
     "slat-platform-api": {
         'pub use capture::{RgbaPixels, WindowScreenshot};',
+        'pub use control_grace::{ControlFallback, ControlGrace, PendingControlAction};',
         'pub use controls::{ControlAvailability, StandInControl, StandInControlCapabilities};',
         'pub use key_modifiers::KeyModifiers;',
         'pub use observation::{',
