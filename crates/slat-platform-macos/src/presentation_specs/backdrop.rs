@@ -1,35 +1,10 @@
 use super::primitives::{
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
-    PresentationState, PresentationWindowLevel,
+    PresentationBlending, PresentationCollectionBehavior, PresentationMaterial, PresentationState,
+    PresentationWindowLevel,
 };
+use slat_platform_api::legacy::{BackdropColor, PresentationColor};
 
 pub use slat_platform_api::BackdropState;
-
-/// One user-configurable backdrop colour.
-///
-/// Semantic names keep the AppKit system colour and resolve alpha from the
-/// style (`background` tints stay translucent, borders stay opaque); hex values
-/// carry their own alpha so an explicit `#RRGGBBAA` is never reinterpreted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackdropColor {
-    None,
-    Semantic(PresentationColor),
-    Rgba(u8, u8, u8, u8),
-}
-
-impl BackdropColor {
-    pub const fn is_none(self) -> bool {
-        matches!(self, Self::None)
-    }
-
-    pub const fn alpha(self, semantic_alpha: f64) -> f64 {
-        match self {
-            Self::None => 0.0,
-            Self::Semantic(_) => semantic_alpha,
-            Self::Rgba(_, _, _, alpha) => alpha as f64 / 255.0,
-        }
-    }
-}
 
 /// Background tints use this alpha when the configured colour is a semantic
 /// name. The band sits over arbitrary wallpaper, so the border carries the
@@ -78,28 +53,6 @@ pub const SWAP_BADGE: SwapBadgePaint = SwapBadgePaint {
     glyph_color: PresentationColor::White.with_alpha(0.92),
     glyph_size: 13.0,
 };
-
-/// The look of the source window's lifted stand-in while a Slot Drag follows
-/// the pointer (`.scratch/window-drag-redesign/spec.md` §2.2).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SlotDragLiftSpec {
-    /// The lifted cover's scale relative to the source Slot: `0.95`.
-    pub scale: f64,
-    /// The lifted cover's window alpha while it follows the pointer.
-    pub alpha: f64,
-    /// The flight to the landing Slot when the drag releases, in ms.
-    pub landing_duration_ms: u64,
-}
-
-impl Default for SlotDragLiftSpec {
-    fn default() -> Self {
-        Self {
-            scale: 0.95,
-            alpha: 0.92,
-            landing_duration_ms: 180,
-        }
-    }
-}
 
 /// The window level every Underlay band is drawn on.
 ///
@@ -312,7 +265,7 @@ impl Default for BackdropPresentationSpec {
 }
 
 impl BackdropPresentationSpec {
-    pub fn from_config(config: &crate::legacy::config::BackdropConfig) -> Self {
+    pub fn from_config(config: &slat_platform_api::legacy::BackdropConfig) -> Self {
         let mut spec = Self::default();
         if !config.enabled {
             for state in BackdropState::ALL {

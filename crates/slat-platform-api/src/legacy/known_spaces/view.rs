@@ -1,9 +1,10 @@
 use super::state::KnownSpaceState;
 use super::types::MaximizeState;
 use crate::legacy::{
-    ContainerTree, FloatingLayer, FocusOwner, LayoutConfig, LayoutMemory, LogicalWindowId,
-    SlotProfile, WindowChain,
+    ContainerTree, FocusOwner, LayoutConfig, LayoutMemory, LogicalWindowId, SlotProfile,
+    WindowChain,
 };
+use slat_core::CoreFloatingLayer;
 use std::collections::BTreeSet;
 
 /// Read-only view of one Known Space. `tree()` is always a newly built Spine
@@ -40,7 +41,7 @@ impl<'a> KnownSpaceView<'a> {
         &self.state.slot_profile
     }
 
-    pub fn floating_layer(&self) -> &'a FloatingLayer {
+    pub fn floating_layer(&self) -> &'a CoreFloatingLayer {
         &self.state.floating_layer
     }
 

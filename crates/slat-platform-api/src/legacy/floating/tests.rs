@@ -1,9 +1,10 @@
 use super::classifier::{DIALOG_SUBROLE, STANDARD_WINDOW_SUBROLE, SYSTEM_DIALOG_SUBROLE};
 use super::{
-    FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
-    maximize_window_disposition,
+    FloatingClassificationCache, MaximizeWindowDisposition, WindowClass, WindowClassifier,
+    WindowFacts, maximize_window_disposition,
 };
 use crate::legacy::{FocusDirection, LiveWindow, LogicalWindowId, WindowLayer};
+use slat_core::CoreFloatingLayer;
 
 const UNKNOWN_SUBROLE: &str = concat!("AX", "Unknown");
 const SHEET_SUBROLE: &str = concat!("AX", "Sheet");
@@ -12,7 +13,7 @@ const SYSTEM_FLOATING_WINDOW_SUBROLE: &str = concat!("AX", "SystemFloatingWindow
 
 #[test]
 fn floating_stack_and_recency_are_independent() {
-    let mut layer = FloatingLayer::new();
+    let mut layer = CoreFloatingLayer::new();
     layer.add(LogicalWindowId(1));
     layer.add(LogicalWindowId(2));
     layer.add(LogicalWindowId(3));
@@ -35,7 +36,7 @@ fn floating_stack_and_recency_are_independent() {
 
 #[test]
 fn adding_an_existing_float_raises_it_without_duplication() {
-    let mut layer = FloatingLayer::new();
+    let mut layer = CoreFloatingLayer::new();
     layer.add(LogicalWindowId(1));
     layer.add(LogicalWindowId(2));
     layer.add(LogicalWindowId(1));
@@ -44,7 +45,7 @@ fn adding_an_existing_float_raises_it_without_duplication() {
 
 #[test]
 fn horizontal_navigation_wraps_and_vertical_is_a_noop() {
-    let mut layer = FloatingLayer::new();
+    let mut layer = CoreFloatingLayer::new();
     layer.add(LogicalWindowId(1));
     layer.add(LogicalWindowId(2));
     layer.add(LogicalWindowId(3));
@@ -160,7 +161,7 @@ fn only_a_resizable_standard_window_can_become_tiled() {
 
 #[test]
 fn classification_cache_tracks_subrole_changes_without_downgrading_on_nil_hiccups() {
-    let mut layer = FloatingLayer::new();
+    let mut layer = FloatingClassificationCache::default();
     let id = LogicalWindowId(7);
     let standard = WindowFacts {
         layer: WindowLayer::Normal,
@@ -227,7 +228,7 @@ fn classification_cache_tracks_subrole_changes_without_downgrading_on_nil_hiccup
 
 #[test]
 fn an_unidentified_new_window_stays_floating() {
-    let mut layer = FloatingLayer::new();
+    let mut layer = FloatingClassificationCache::default();
     assert_eq!(
         layer.classify(
             LogicalWindowId(8),

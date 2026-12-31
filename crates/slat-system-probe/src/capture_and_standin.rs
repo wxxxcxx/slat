@@ -259,8 +259,8 @@ pub(crate) fn probe_capture_and_standin(
     let mut presenter = SystemStandInPresenter::new(
         SystemDesktop::new(),
         presentation,
-        slat_platform_api::legacy::StandInControlsPresentationSpec::default(),
-        slat_platform_api::legacy::StandInResidentChromeSpec::default(),
+        slat_platform_macos::StandInControlsPresentationSpec::default(),
+        slat_platform_macos::StandInResidentChromeSpec::default(),
     )
     .map_err(ProbeFailure::Failed)?;
     let standin_rect = Rect::new(

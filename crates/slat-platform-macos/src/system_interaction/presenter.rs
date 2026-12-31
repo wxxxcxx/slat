@@ -1,12 +1,13 @@
 use super::types::{InteractionWindowAttributes, window_attributes};
 use crate::overlay::{OverlayPanelFacts, OverlayWindow, SpaceAffinity};
+use crate::presentation_specs::{BackdropPresentationSpec, ToastWindowPresentationSpec};
 use crate::toast::{ToastPresenter, ToastWindowFacts};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSCursor;
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
-    DiagnosticsReporting, InteractionPresentationSpec, PointerCursor, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, ToastWindowPresentationSpec,
+    BackdropSurface, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+    InteractionPresentationSpec, PointerCursor, Rect, SlotDragHandlePlacement, SpaceId,
+    SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 
@@ -279,8 +280,8 @@ impl SystemInteraction {
         display: &slat_platform_api::legacy::DisplayId,
         display_frame: Rect,
         visible_frame: Rect,
-        text: &slat_platform_api::legacy::ToastText,
-        spec: &slat_platform_api::legacy::ToastPresentationSpec,
+        text: &slat_platform_api::ToastText,
+        spec: &slat_platform_api::ToastSpec,
     ) {
         let result = self.toast_presenter.present_toast(
             self.marker,

@@ -276,3 +276,24 @@ mod tests {
         );
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationWindowLevel {
+    Normal,
+    Floating,
+    /// `NSStatusWindowLevel` (above menu bar & Space-switch compositing layer,
+    /// so one cross-Space Toast stays pinned on screen across Space slides).
+    Status,
+    BelowNormal(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresentationCollectionBehavior {
+    pub transient: bool,
+    pub ignores_cycle: bool,
+    pub can_join_all_spaces: bool,
+    /// `NSWindowCollectionBehaviorFullScreenAuxiliary`: the window may show
+    /// over another application's native full-screen Space. False for every
+    /// per-Space window (Overlay, Underlay, Proxy, Stand-in).
+    pub full_screen_auxiliary: bool,
+}

@@ -380,13 +380,11 @@ where
         // Directional navigation, swap and movement are no-ops while Maximize
         // owns the layout.
         if self.spaces.is_maximizing() {
-            self.announce_toast(
-                &slat_platform_api::legacy::ToastText::swap_disabled_while_maximized(),
-            );
+            self.announce_toast(&slat_platform_api::ToastText::swap_disabled_while_maximized());
             return DirectionalHotkeyOutcome::NoFocus;
         }
         let Some(focus) = self.resolve_command_focus(&EngineCommand::Swap(direction)) else {
-            self.announce_toast(&slat_platform_api::legacy::ToastText::swap_refused(
+            self.announce_toast(&slat_platform_api::ToastText::swap_refused(
                 ContainerSwapRejection::NoFocusedContainer,
             ));
             return DirectionalHotkeyOutcome::NoFocus;

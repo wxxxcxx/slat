@@ -4,7 +4,8 @@ use super::panel_hit::{
 };
 use crate::*;
 use objc2_app_kit::NSScreen;
-use slat_platform_api::legacy::{BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey};
+use slat_platform_api::legacy::{BackdropSurface, BackdropSurfaceKey};
+use slat_platform_macos::BackdropPresentationSpec;
 
 /// The per-Space Underlay contract: one resident `BelowNormal(1)` panel that
 /// draws backdrop bands and **nothing interactive**.

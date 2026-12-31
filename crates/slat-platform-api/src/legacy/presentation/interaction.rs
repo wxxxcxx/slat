@@ -1,6 +1,4 @@
-use super::primitives::{
-    PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel,
-};
+use super::color::PresentationColor;
 
 /// The Slot Drag Handle's grip look (ADR-0043 §3 as redesigned by
 /// `.scratch/window-drag-redesign/spec.md` §2.1): a floating pill centred on
@@ -159,11 +157,9 @@ impl Default for SplitDividerPresentationSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
-    pub handle_window_level: PresentationWindowLevel,
     /// Layer order inside the overlay: the grip sits above pure-drawing outlines.
     pub handle_layer_z: f64,
     pub decoration_layer_z: f64,
-    pub collection_behavior: PresentationCollectionBehavior,
     pub slot_drag_handle: SlotDragHandlePresentationSpec,
     /// The Split Divider's look and reveal proportions: the rail line and
     /// the grip pill's width, length, colour and glow all come from here, so
@@ -174,18 +170,8 @@ pub struct InteractionPresentationSpec {
 impl Default for InteractionPresentationSpec {
     fn default() -> Self {
         Self {
-            handle_window_level: PresentationWindowLevel::Floating,
             handle_layer_z: 1.0,
             decoration_layer_z: 0.0,
-            collection_behavior: PresentationCollectionBehavior {
-                transient: true,
-                // space-handles/spec.md: Split Handle windows must not enter
-                // the application window cycle (Cmd+`); they are not business
-                // windows and must never become a focus choice.
-                ignores_cycle: true,
-                can_join_all_spaces: false,
-                full_screen_auxiliary: false,
-            },
             slot_drag_handle: SlotDragHandlePresentationSpec::default(),
             split_divider: SplitDividerPresentationSpec::default(),
         }

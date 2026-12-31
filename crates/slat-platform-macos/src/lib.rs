@@ -21,6 +21,7 @@ mod overlay;
 mod platform;
 mod presentation;
 mod presentation_host;
+mod presentation_specs;
 mod proxy;
 mod skylight;
 mod slot_grip;
@@ -65,6 +66,25 @@ pub use overlay::OverlaySplitDividerFacts;
 pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};
 pub use platform::MacosPlatform;
 pub use presentation_host::MacosPresentation;
+pub use presentation_specs::{
+    BACKDROP_BACKGROUND_ALPHA, BACKDROP_FOCUSED_BACKGROUND_ALPHA, BACKDROP_FOCUSED_BORDER_ALPHA,
+    BACKDROP_FOCUSED_BORDER_WIDTH, BACKDROP_FOCUSED_TRANSITION_DURATION_MS,
+    BACKDROP_MAXIMIZED_BORDER_ALPHA, BACKDROP_MAXIMIZED_BORDER_WIDTH,
+    BACKDROP_MAXIMIZED_GLOW_OPACITY, BACKDROP_MAXIMIZED_GLOW_RADIUS, BAND_VEIL_PLATEAU_TRANSITION,
+    BackdropOverlayPaint, BackdropPaint, BackdropPresentationSpec, BackdropStateStyle,
+    BackdropStyle, PresentationBlending, PresentationCollectionBehavior, PresentationMaterial,
+    PresentationState, PresentationWindowLevel, STANDIN_FLIGHT_EASING_CONTROL_POINTS,
+    STANDIN_SHEEN_STOP_COUNT, SWAP_BADGE, StandInControlsPresentationSpec, StandInPresentationSpec,
+    StandInResidentChromeLayout, StandInResidentChromeSpec, StandInSheenStop, SwapBadgePaint,
+    TOAST_APPEAR_DURATION_MS, TOAST_BACKGROUND_ALPHA, TOAST_CORNER_RADIUS, TOAST_DETAIL_FONT_SIZE,
+    TOAST_EDGE_INSET, TOAST_FADE_DURATION_MS, TOAST_FONT_SIZE_RATIO, TOAST_ICON_BADGE_SIZE,
+    TOAST_ICON_TEXT_GAP, TOAST_LINE_HEIGHT_RATIO, TOAST_MAX_STACK, TOAST_MAX_WIDTH,
+    TOAST_MIN_FONT_SIZE, TOAST_MIN_WIDTH, TOAST_PADDING_X, TOAST_PADDING_Y, TOAST_SHADOW_COLOR,
+    TOAST_SHADOW_OFFSET_Y, TOAST_SHADOW_OPACITY, TOAST_SHADOW_RADIUS, TOAST_SINGLE_LINE_HEIGHT,
+    TOAST_SLIDE_DISTANCE_RATIO, TOAST_SLIDE_TRAVEL, TOAST_STACK_GAP, TOAST_STROKE_COLOR,
+    TOAST_STROKE_WIDTH_OFF, TOAST_TITLE_FONT_SIZE, TOAST_TOP_INSET, TOAST_TWO_LINE_HEIGHT,
+    TOAST_WIDTH_RATIO, ToastWindowPresentationSpec, standin_resident_chrome_layout,
+};
 pub use standin_controls::geometry::StandInControlClusterLayout;
 pub use standin_controls::layout::{
     standin_control_band, standin_control_cluster, standin_control_plateau_size,
@@ -114,7 +134,7 @@ pub fn run_window_space_worker_if_requested() -> Option<u8> {
 /// the resident bands and the Floating Overlay keeps the interactive members.
 /// The level split stays inside the implementation package.
 pub fn build_presenters(
-    backdrop_presentation: slat_platform_api::legacy::BackdropPresentationSpec,
+    backdrop_presentation: crate::presentation_specs::BackdropPresentationSpec,
     interaction_presentation: slat_platform_api::legacy::InteractionPresentationSpec,
     underlay_diagnostics: Box<dyn slat_platform_api::legacy::DiagnosticsReporting>,
     interaction_diagnostics: Box<dyn slat_platform_api::legacy::DiagnosticsReporting>,

@@ -1,6 +1,5 @@
-use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey, Rect,
-};
+use crate::presentation_specs::{BackdropPresentationSpec, BackdropStyle};
+use slat_platform_api::legacy::{BackdropSurface, BackdropSurfaceKey, Rect};
 use std::collections::BTreeMap;
 
 /// What one Space's underlay should draw as bands: one entry per stable

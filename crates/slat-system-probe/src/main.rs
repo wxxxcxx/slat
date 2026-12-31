@@ -25,17 +25,18 @@ pub(crate) use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString,
 };
 pub(crate) use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropPresenting, BackdropState, Capture, DiagnosticEvent,
-    DiagnosticsReporting, DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult,
-    EngineFacts, FloatingGeometry, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction,
-    KeyBinding, KeyChord, KnownSpaces, LayoutConfig, LayoutPadding, LogicalWindowId,
-    PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
-    ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
-    SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
-    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent,
-    evaluate_window_state, frame_is_visible, is_offscreen,
+    BackdropPresenting, BackdropState, Capture, DiagnosticEvent, DiagnosticsReporting,
+    DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult, EngineFacts,
+    FloatingGeometry, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
+    KeyChord, KnownSpaces, LayoutConfig, LayoutPadding, LogicalWindowId, PermissionReading, Point,
+    PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
+    RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StandInContent,
+    StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowSpaceMoving,
+    WindowTileState, WindowWriting, WriteIntent, evaluate_window_state, frame_is_visible,
+    is_offscreen,
 };
+use slat_platform_macos::{BackdropPresentationSpec, StandInPresentationSpec};
 pub(crate) use slat_platform_macos::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
     SystemPointerInput, SystemStandInPresenter, SystemUnderlay, SystemWindowObserver,

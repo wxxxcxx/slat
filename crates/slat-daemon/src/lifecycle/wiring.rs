@@ -15,9 +15,7 @@ use crate::engine_host::{
 use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::profile_store::SlotProfileStore;
 use serde_json::json;
-use slat_platform_api::legacy::{
-    KeyBinding, LayoutConfig, RuleSet, StandInControlsPresentationSpec, StandInPresentationSpec,
-};
+use slat_platform_api::legacy::{KeyBinding, LayoutConfig, RuleSet};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -108,8 +106,7 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
     stage_manager.set_on_change(Some(Box::new(move |observation| {
         let _ = stage_manager_tx.send(MainThreadInput::StageManager(observation));
     })));
-    let backdrop_presentation =
-        slat_platform_api::legacy::BackdropPresentationSpec::from_config(&engine_config.backdrop);
+    let backdrop_presentation = engine_config.backdrop.clone();
     let interaction_presentation =
         slat_platform_api::legacy::InteractionPresentationSpec::default();
     let desktop_diagnostics = || {
@@ -142,17 +139,10 @@ pub(crate) fn wire_daemon<A: PlatformAssembly>(
             format!("create presenters: {error}")
         })?;
 
-    let standin_presentation = StandInPresentationSpec {
-        corner_radius: engine_config.window_corner_radius,
-        fade_duration_ms: engine_config.standin_fade_out_duration_ms,
-        ..StandInPresentationSpec::default()
-    };
-    let standin_controls =
-        StandInControlsPresentationSpec::from_config(&engine_config.standin_controls);
     let presenter = assembly.standin_presenter(
-        standin_presentation,
-        standin_controls,
-        slat_platform_api::legacy::StandInResidentChromeSpec::default(),
+        engine_config.window_corner_radius,
+        engine_config.standin_fade_out_duration_ms,
+        engine_config.standin_controls.enabled,
     )?;
     // The snapshot worker extracts the decoded sharp capture on its own thread,
     // so the engine loop only wraps the finished buffer in a `CGImage`.

@@ -4,7 +4,7 @@
 //! - High-frequency `Info` status hints replace the previous `Info` toast
 //!   in-place so rapid Space/ratio switches never spam the screen.
 //! - `Success`, `Warning`, and `Error` notifications overlap on top of older
-//!   cards with a small vertical offset (up to [`slat_platform_api::legacy::TOAST_MAX_STACK`])
+//!   cards with a small vertical offset (up to [`crate::presentation_specs::TOAST_MAX_STACK`])
 //!   so an error/warning is not immediately evicted by a casual Space switch.
 //! - Each card's lifetime is sampled from the single tick: `advance(now)`
 //!   writes the card's pose and removes it when the lifetime ends, leaving an
@@ -13,12 +13,17 @@
 use super::card::build_toast_card;
 use super::style::{CardPose, card_pose};
 use crate::overlay::engine_layer_frame;
+use crate::presentation_specs::TOAST_MAX_STACK;
+use crate::presentation_specs::toast::{
+    card_size, lifetime_seconds, stack_offset_for, toast_rect_for,
+};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use objc2_core_foundation::CGPoint;
 use objc2_quartz_core::{CALayer, CATransform3D};
-use slat_platform_api::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec, ToastText};
+use slat_platform_api::legacy::{Rect, Size};
+use slat_platform_api::{ToastSpec, ToastText};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -30,7 +35,7 @@ struct Toast {
     card_size: Size,
     visible_frame: Rect,
     display_frame: Rect,
-    spec: ToastPresentationSpec,
+    spec: ToastSpec,
     layer: Retained<CALayer>,
     view: Option<Retained<NSView>>,
     final_x: f64,
@@ -112,11 +117,13 @@ impl ToastRegistry {
     fn reflow_views(&self) {
         for (index, entry) in self.entries.iter().enumerate() {
             if let Some(view) = &entry.view {
-                let stack_offset = entry.spec.stack_offset_for(index);
-                let rect =
-                    entry
-                        .spec
-                        .toast_rect_for(entry.visible_frame, entry.card_size, stack_offset);
+                let stack_offset = stack_offset_for(&entry.spec, index);
+                let rect = toast_rect_for(
+                    &entry.spec,
+                    entry.visible_frame,
+                    entry.card_size,
+                    stack_offset,
+                );
                 let frame = engine_layer_frame(rect, entry.display_frame);
                 view.setFrame(frame);
             }
@@ -133,7 +140,7 @@ impl ToastRegistry {
         let mut finished = Vec::new();
         for toast in &mut self.entries {
             let started = *toast.started.get_or_insert(now);
-            let lifetime = toast.spec.lifetime_seconds();
+            let lifetime = lifetime_seconds(&toast.spec);
             let elapsed = now.saturating_duration_since(started).as_secs_f64();
             let progress = if lifetime <= 0.0 {
                 1.0
@@ -164,7 +171,7 @@ impl ToastRegistry {
         for entry in &self.entries {
             let candidate = match entry.started {
                 Some(started) => {
-                    let lifetime = Duration::from_secs_f64(entry.spec.lifetime_seconds().max(0.0));
+                    let lifetime = Duration::from_secs_f64(lifetime_seconds(&entry.spec).max(0.0));
                     let end = started + lifetime;
                     end.min(last + frame)
                 }
@@ -233,7 +240,7 @@ impl ToastRegistry {
         visible_frame: Rect,
         display_frame: Rect,
         text: &ToastText,
-        spec: &ToastPresentationSpec,
+        spec: &ToastSpec,
     ) -> Result<(), String> {
         let marker = MainThreadMarker::new()
             .ok_or_else(|| "toasts must be played on the AppKit main thread".to_string())?;
@@ -242,10 +249,10 @@ impl ToastRegistry {
 
         let stack_offset = {
             let registry = shared.borrow();
-            spec.stack_offset_for(registry.entries.len())
+            stack_offset_for(spec, registry.entries.len())
         };
-        let card_size = spec.card_size(text);
-        let rect = spec.toast_rect_for(visible_frame, card_size, stack_offset);
+        let card_size = card_size(spec, text);
+        let rect = toast_rect_for(spec, visible_frame, card_size, stack_offset);
         let frame = engine_layer_frame(rect, display_frame);
         let card = build_toast_card(marker, frame, text, spec)?;
         let final_x = card.layer.position().x;
@@ -283,8 +290,11 @@ impl ToastRegistry {
 #[cfg(test)]
 mod tests {
     use super::{Toast, ToastRegistry};
+    use crate::presentation_specs::TOAST_MAX_STACK;
+    use crate::presentation_specs::toast::lifetime_seconds;
     use objc2_quartz_core::CALayer;
-    use slat_platform_api::legacy::{Rect, Size, TOAST_MAX_STACK, ToastPresentationSpec};
+    use slat_platform_api::ToastSpec;
+    use slat_platform_api::legacy::{Rect, Size};
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -301,7 +311,7 @@ mod tests {
             card_size: Size::new(220.0, 44.0),
             visible_frame: Rect::new(0.0, 25.0, 1440.0, 875.0),
             display_frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
-            spec: ToastPresentationSpec::default(),
+            spec: ToastSpec::default(),
             layer: CALayer::new(),
             view: None,
             final_x: 0.0,
@@ -406,8 +416,8 @@ mod tests {
     fn advance_samples_the_lifetime_and_removes_the_card_when_it_ends() {
         let shared = Rc::new(RefCell::new(ToastRegistry::new()));
         record_play_kind(&shared, 1, true);
-        let spec = ToastPresentationSpec::default();
-        let lifetime = Duration::from_secs_f64(spec.lifetime_seconds());
+        let spec = ToastSpec::default();
+        let lifetime = Duration::from_secs_f64(lifetime_seconds(&spec));
         let frame = Duration::from_millis(16);
         let start = Instant::now();
 

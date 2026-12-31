@@ -1,9 +1,9 @@
 use super::primitives::{
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
-    PresentationState, PresentationWindowLevel,
+    PresentationBlending, PresentationCollectionBehavior, PresentationMaterial, PresentationState,
+    PresentationWindowLevel,
 };
-use crate::legacy::{Rect, Size};
 use slat_platform_api::StandInControl;
+use slat_platform_api::legacy::{PresentationColor, Rect, Size};
 
 /// Cubic-bezier control points for the stand-in flight curve
 /// `CAMediaTimingFunction(0.33, 1.0, 0.68, 1.0)` (ADR-0047 Amendment).
@@ -42,7 +42,7 @@ impl Default for StandInPresentationSpec {
             corner_radius: 10.0,
             icon_side_fraction: 0.4,
             icon_max_side: 48.0,
-            fade_duration_ms: crate::legacy::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
+            fade_duration_ms: slat_platform_api::legacy::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
         }
     }
 }
@@ -189,7 +189,7 @@ impl Default for StandInControlsPresentationSpec {
 }
 
 impl StandInControlsPresentationSpec {
-    pub fn from_config(config: &crate::legacy::config::StandInControlsConfig) -> Self {
+    pub fn from_config(config: &slat_platform_api::legacy::StandInControlsConfig) -> Self {
         Self {
             enabled: config.enabled,
             ..Self::default()

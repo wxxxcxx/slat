@@ -31,6 +31,8 @@
 //! the caller.
 
 mod divider;
+#[cfg(test)]
+mod divider_hover_tests;
 mod geometry;
 mod read;
 mod reveal;

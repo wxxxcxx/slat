@@ -1,19 +1,20 @@
 use super::facts::{OverlaySlotHandleFacts, slot_handle_layer_visible};
 use super::feedback::SlotGripFeedback;
-use super::panel::{interaction_panel, place_layer};
+use super::panel::{interaction_panel, overlay_collection_behavior, place_layer};
 use super::split::SplitMembers;
 use super::surface::{DecorationLayer, estimated_surface_bytes, overlay_decorations};
 use super::swap_badge::SwapBadge;
 use crate::interaction_input::{InteractionContentView, ShapeState};
 use crate::presentation;
+use crate::presentation_specs::{BackdropPresentationSpec, PresentationWindowLevel};
 use crate::slot_grip;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSPanel;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    Rect, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
+    BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec, Rect,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -70,9 +71,9 @@ impl OverlayWindow {
         }
         let window = interaction_panel(
             marker,
-            presentation::window_level(presentation.handle_window_level),
+            presentation::window_level(PresentationWindowLevel::Floating),
         );
-        window.setCollectionBehavior(presentation::behavior(presentation.collection_behavior));
+        window.setCollectionBehavior(overlay_collection_behavior());
         // Mouse-transparent until the handle reveal path installs a matching
         // shape (and mouse-transparent again the moment the handle hides). A
         // window that accepts clicks before its shape is in place would eat

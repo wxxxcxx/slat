@@ -12,6 +12,9 @@ use super::types::{
 };
 use crate::identity_bridge::legacy_surface_to_logical;
 use crate::presentation;
+use crate::presentation_specs::{
+    StandInControlsPresentationSpec, StandInPresentationSpec, StandInResidentChromeSpec,
+};
 use crate::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 use crate::standin_controls::StandInControlLayers;
 use crate::system_desktop::SystemDesktop;
@@ -21,8 +24,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use slat_platform_api::legacy::{
-    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInControlsPresentationSpec,
-    StandInMode, StandInPresentationSpec, StandInResidentChromeSpec, WindowId, WindowReading,
+    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandInMode, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 

@@ -5,9 +5,8 @@ use slat_daemon::{
 };
 use slat_platform_api::HotkeyStartReport;
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, DiagnosticsReporting, InteractionPresentationSpec, KeyBinding,
-    PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
-    StandInPresentationSpec, StandInPresenter, StandInResidentChromeSpec, WindowObserving,
+    BackdropConfig, DiagnosticsReporting, InteractionPresentationSpec, KeyBinding,
+    PointerEventObserving, StageManagerObserving, StandInPresenter, WindowObserving,
 };
 use slat_platform_macos::{
     ExitSignalSources, GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop,
@@ -79,11 +78,12 @@ impl PlatformAssembly for MacosAssembly {
 
     fn presenters(
         &self,
-        backdrop: BackdropPresentationSpec,
+        backdrop: BackdropConfig,
         interaction: InteractionPresentationSpec,
         underlay_diagnostics: Box<dyn DiagnosticsReporting>,
         interaction_diagnostics: Box<dyn DiagnosticsReporting>,
     ) -> Result<UiPresenters, String> {
+        let backdrop = slat_platform_macos::BackdropPresentationSpec::from_config(&backdrop);
         let (backdrop, interaction) = slat_platform_macos::build_presenters(
             backdrop,
             interaction,
@@ -110,12 +110,25 @@ impl PlatformAssembly for MacosAssembly {
 
     fn standin_presenter(
         &self,
-        presentation: StandInPresentationSpec,
-        controls: StandInControlsPresentationSpec,
-        chrome: StandInResidentChromeSpec,
+        corner_radius: f64,
+        fade_out_duration_ms: u32,
+        controls_enabled: bool,
     ) -> Result<Box<dyn StandInPresenter>, String> {
-        let presenter =
-            SystemStandInPresenter::new(SystemDesktop::new(), presentation, controls, chrome)?;
+        let presentation = slat_platform_macos::StandInPresentationSpec {
+            corner_radius,
+            fade_duration_ms: fade_out_duration_ms,
+            ..slat_platform_macos::StandInPresentationSpec::default()
+        };
+        let controls = slat_platform_macos::StandInControlsPresentationSpec {
+            enabled: controls_enabled,
+            ..slat_platform_macos::StandInControlsPresentationSpec::default()
+        };
+        let presenter = SystemStandInPresenter::new(
+            SystemDesktop::new(),
+            presentation,
+            controls,
+            slat_platform_macos::StandInResidentChromeSpec::default(),
+        )?;
         Ok(Box::new(presenter))
     }
 

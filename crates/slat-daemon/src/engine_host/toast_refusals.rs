@@ -1,7 +1,6 @@
 use super::*;
-use slat_platform_api::legacy::{
-    CreateSpaceOutcome, DestroySpaceOutcome, MoveSpaceOutcome, ToastText,
-};
+use slat_platform_api::ToastText;
+use slat_platform_api::legacy::{CreateSpaceOutcome, DestroySpaceOutcome, MoveSpaceOutcome};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where

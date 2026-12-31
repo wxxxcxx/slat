@@ -3,9 +3,10 @@ use super::facts::slot_handle_layer_visible;
 use super::panel::without_implicit_animations;
 use super::surface::overlay_decorations;
 use super::window::slot_handle_facts;
+use crate::presentation_specs::BackdropPresentationSpec;
 use slat_platform_api::legacy::{
-    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId,
-    Rect, SlotDragHandlePlacement,
+    BackdropState, BackdropSurface, BackdropSurfaceKey, LogicalWindowId, Rect,
+    SlotDragHandlePlacement,
 };
 use std::time::{Duration, Instant};
 
@@ -543,5 +544,23 @@ fn affinity_reports_its_next_tick_deadline() {
     assert_eq!(
         affinity.next_deadline(),
         Some(now + Duration::from_millis(250) + Duration::from_millis(500))
+    );
+}
+
+#[test]
+fn split_handle_windows_stay_out_of_the_application_window_cycle() {
+    // The actual Floating Overlay panel path: transient, cycle-ignoring,
+    // single-Space, and never full-screen auxiliary.
+    let behavior = super::panel::overlay_collection_behavior();
+    use objc2_app_kit::NSWindowCollectionBehavior;
+    assert!(behavior.contains(NSWindowCollectionBehavior::Transient));
+    assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
+    assert!(!behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
+    assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
+    assert_eq!(
+        crate::presentation::window_level(
+            crate::presentation_specs::PresentationWindowLevel::Floating
+        ),
+        objc2_app_kit::NSFloatingWindowLevel
     );
 }

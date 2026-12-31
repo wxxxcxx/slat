@@ -258,6 +258,19 @@ pub enum ToastPosition {
     BottomRight,
 }
 
+impl ToastPosition {
+    pub const fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+
+    pub const fn is_bottom(self) -> bool {
+        matches!(
+            self,
+            Self::BottomLeft | Self::BottomCenter | Self::BottomRight
+        )
+    }
+}
+
 /// Easing curve for the Toast's fade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastEasing {

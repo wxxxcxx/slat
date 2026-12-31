@@ -54,12 +54,12 @@ pub(crate) struct RecordingInteraction {
     /// frame.
     pub(crate) toasts: Rc<RefCell<Vec<ToastRecord>>>,
     /// The resolved style each Toast was presented with, in call order.
-    pub(crate) toast_specs: Rc<RefCell<Vec<slat_platform_api::legacy::ToastPresentationSpec>>>,
+    pub(crate) toast_specs: Rc<RefCell<Vec<slat_platform_api::ToastSpec>>>,
     /// Every display set this presenter was asked to keep Toast windows for.
     pub(crate) toast_displays: Rc<RefCell<Vec<Vec<(DisplayId, Rect)>>>>,
 }
 
-pub(crate) type ToastRecord = (DisplayId, slat_platform_api::legacy::ToastText, Rect, Rect);
+pub(crate) type ToastRecord = (DisplayId, slat_platform_api::ToastText, Rect, Rect);
 
 pub(crate) type SplitHandleWindowKey = (SpaceId, slat_platform_api::legacy::NodeId, usize);
 
@@ -223,8 +223,8 @@ impl InteractionPresenting for RecordingInteraction {
         display: &DisplayId,
         display_frame: Rect,
         visible_frame: Rect,
-        text: &slat_platform_api::legacy::ToastText,
-        spec: &slat_platform_api::legacy::ToastPresentationSpec,
+        text: &slat_platform_api::ToastText,
+        spec: &slat_platform_api::ToastSpec,
     ) {
         self.toast_specs.borrow_mut().push(*spec);
         self.toasts.borrow_mut().push((
@@ -270,92 +270,6 @@ impl DualPresentation {
         Self {
             backdrop,
             interaction,
-        }
-    }
-
-    fn domain_text(text: &slat_platform_api::ToastText) -> slat_platform_api::legacy::ToastText {
-        let level = match text.level {
-            slat_platform_api::ToastLevel::Info => slat_platform_api::legacy::ToastLevel::Info,
-            slat_platform_api::ToastLevel::Success => {
-                slat_platform_api::legacy::ToastLevel::Success
-            }
-            slat_platform_api::ToastLevel::Warning => {
-                slat_platform_api::legacy::ToastLevel::Warning
-            }
-            slat_platform_api::ToastLevel::Error => slat_platform_api::legacy::ToastLevel::Error,
-        };
-        slat_platform_api::legacy::ToastText {
-            primary: text.primary.clone(),
-            secondary: text.secondary.clone(),
-            level,
-            duration_ms: text.duration_ms,
-        }
-    }
-
-    fn domain_color(
-        color: slat_platform_api::ToastColor,
-    ) -> slat_platform_api::legacy::BackdropColor {
-        use slat_platform_api::legacy::{BackdropColor, PresentationColor};
-        match color {
-            slat_platform_api::ToastColor::None => BackdropColor::None,
-            slat_platform_api::ToastColor::White => {
-                BackdropColor::Semantic(PresentationColor::White)
-            }
-            slat_platform_api::ToastColor::Label => {
-                BackdropColor::Semantic(PresentationColor::Label)
-            }
-            slat_platform_api::ToastColor::Accent => {
-                BackdropColor::Semantic(PresentationColor::Accent)
-            }
-            slat_platform_api::ToastColor::Rgba(r, g, b, a) => BackdropColor::Rgba(r, g, b, a),
-        }
-    }
-
-    fn domain_toast_spec(
-        spec: &slat_platform_api::ToastSpec,
-    ) -> slat_platform_api::legacy::ToastPresentationSpec {
-        use slat_platform_api::legacy::{ToastEasing, ToastPosition};
-        let position = match spec.position {
-            slat_platform_api::ToastPosition::TopLeft => ToastPosition::TopLeft,
-            slat_platform_api::ToastPosition::TopCenter => ToastPosition::TopCenter,
-            slat_platform_api::ToastPosition::TopRight => ToastPosition::TopRight,
-            slat_platform_api::ToastPosition::Center => ToastPosition::Center,
-            slat_platform_api::ToastPosition::BottomLeft => ToastPosition::BottomLeft,
-            slat_platform_api::ToastPosition::BottomCenter => ToastPosition::BottomCenter,
-            slat_platform_api::ToastPosition::BottomRight => ToastPosition::BottomRight,
-        };
-        let easing = match spec.easing {
-            slat_platform_api::ToastEasing::Linear => ToastEasing::Linear,
-            slat_platform_api::ToastEasing::EaseOut => ToastEasing::EaseOut,
-        };
-        slat_platform_api::legacy::ToastPresentationSpec {
-            color: Self::domain_color(spec.color),
-            background: Self::domain_color(spec.background),
-            background_alpha: spec.background_alpha,
-            corner_radius: spec.corner_radius,
-            padding_x: spec.padding_x,
-            padding_y: spec.padding_y,
-            shadow: slat_platform_api::legacy::ToastShadowSpec {
-                enabled: spec.shadow.enabled,
-                opacity: spec.shadow.opacity,
-                radius: spec.shadow.radius,
-                offset_y: spec.shadow.offset_y,
-            },
-            stroke: slat_platform_api::legacy::ToastStrokeSpec {
-                color: Self::domain_color(spec.stroke.color),
-                width: spec.stroke.width,
-            },
-            duration_ms: spec.duration_ms,
-            fade_ms: spec.fade_ms,
-            position,
-            top_inset: spec.top_inset,
-            edge_inset: spec.edge_inset,
-            stack_gap: spec.stack_gap,
-            font_size_ratio: spec.font_size_ratio,
-            min_font_size: spec.min_font_size,
-            line_height_ratio: spec.line_height_ratio,
-            width_ratio: spec.width_ratio,
-            easing,
         }
     }
 }
@@ -411,14 +325,12 @@ impl slat_platform_api::Presentation for DualPresentation {
         text: &slat_platform_api::ToastText,
         spec: &slat_platform_api::ToastSpec,
     ) {
-        let text = Self::domain_text(text);
-        let spec = Self::domain_toast_spec(spec);
         self.interaction.present_toast(
             display,
             frame.display_frame,
             frame.visible_frame,
-            &text,
-            &spec,
+            text,
+            spec,
         );
     }
 

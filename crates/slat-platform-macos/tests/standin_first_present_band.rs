@@ -34,9 +34,9 @@ use objc2_core_graphics::{
 use objc2_image_io::CGImageDestination;
 use slat_platform_api::legacy::{
     LogicalWindowId, Rect, RgbaPixels, StandInContent, StandInControl, StandInControlState,
-    StandInControlsPresentation, StandInControlsPresentationSpec, StandInMode,
-    StandInPresentationSpec, StandInPresenter, WindowId, WindowScreenshot,
+    StandInControlsPresentation, StandInMode, StandInPresenter, WindowId, WindowScreenshot,
 };
+use slat_platform_macos::{StandInControlsPresentationSpec, StandInPresentationSpec};
 use slat_platform_macos::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
 use std::time::Instant;
 
@@ -126,7 +126,7 @@ fn main() {
         SystemDesktop::new(),
         StandInPresentationSpec::default(),
         StandInControlsPresentationSpec::default(),
-        slat_platform_api::legacy::StandInResidentChromeSpec::default(),
+        slat_platform_macos::StandInResidentChromeSpec::default(),
     )
     .expect("stand-in presenter");
 

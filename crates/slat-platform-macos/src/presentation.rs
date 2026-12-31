@@ -1,5 +1,9 @@
 //! Explicit translation from engine presentation values to AppKit objects.
 
+use crate::presentation_specs::{
+    BackdropPaint, PresentationBlending, PresentationCollectionBehavior, PresentationMaterial,
+    PresentationState, PresentationWindowLevel,
+};
 use objc2_app_kit::{
     NSColor, NSFloatingWindowLevel, NSNormalWindowLevel, NSStatusWindowLevel,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
@@ -7,10 +11,7 @@ use objc2_app_kit::{
 };
 use slat_core::WindowId;
 use slat_platform_api::PlatformWindow;
-use slat_platform_api::legacy::{
-    BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
-    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
-};
+use slat_platform_api::legacy::{BackdropColor, PresentationColor};
 
 pub(crate) const fn material(value: PresentationMaterial) -> NSVisualEffectMaterial {
     match value {
@@ -95,6 +96,28 @@ pub(crate) const fn behavior(value: PresentationCollectionBehavior) -> NSWindowC
         raw = raw.union(NSWindowCollectionBehavior::FullScreenAuxiliary);
     }
     raw
+}
+
+/// Resolve a canonical semantic Toast colour to AppKit with the caller's
+/// painted alpha. Explicit RGBA channels keep their own colour; alpha comes
+/// from the spec field that selected this paint, matching the legacy path.
+pub(crate) fn toast_color(
+    value: slat_platform_api::ToastColor,
+    alpha: f64,
+) -> objc2::rc::Retained<NSColor> {
+    use slat_platform_api::ToastColor;
+    match value {
+        ToastColor::None => NSColor::clearColor(),
+        ToastColor::White => color(PresentationColor::White).colorWithAlphaComponent(alpha),
+        ToastColor::Label => color(PresentationColor::Label).colorWithAlphaComponent(alpha),
+        ToastColor::Accent => color(PresentationColor::Accent).colorWithAlphaComponent(alpha),
+        ToastColor::Rgba(red, green, blue, _) => NSColor::colorWithSRGBRed_green_blue_alpha(
+            f64::from(red) / 255.0,
+            f64::from(green) / 255.0,
+            f64::from(blue) / 255.0,
+            alpha,
+        ),
+    }
 }
 
 /// Presentation-side adapter that gives `MacosPlatform` a stand-in carrier

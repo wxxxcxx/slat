@@ -12,7 +12,7 @@
 //!   `ignoresMouseEvents`: a hint follows the pointer across desktops, hides in
 //!   Mission Control, may paint over another app's native full screen, and can
 //!   never swallow a click.
-//! - The policy values come from [`slat_platform_api::legacy::ToastWindowPresentationSpec`];
+//! - The policy values come from [`crate::presentation_specs::ToastWindowPresentationSpec`];
 //!   this module only maps them to AppKit primitives.
 //! - Playing a Toast attaches one layer and starts its Core Animation lifetime;
 //!   the layer removes itself when the fade ends, so an idle window really is
@@ -34,6 +34,8 @@ pub(crate) use presenter::ToastPresenter;
 
 use crate::overlay::place_layer;
 use crate::presentation;
+use crate::presentation_specs::ToastWindowPresentationSpec;
+use crate::presentation_specs::toast::resolved_for;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -42,9 +44,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use registry::ToastRegistry;
-use slat_platform_api::legacy::{
-    DisplayId, Rect, ToastPresentationSpec, ToastText, ToastWindowPresentationSpec,
-};
+use slat_platform_api::legacy::{DisplayId, Rect};
+use slat_platform_api::{ToastSpec, ToastText};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -121,9 +122,9 @@ impl ToastWindow {
         &mut self,
         visible_frame: Rect,
         text: &ToastText,
-        spec: &ToastPresentationSpec,
+        spec: &ToastSpec,
     ) -> Result<(), String> {
-        let resolved = spec.resolved_for(text);
+        let resolved = resolved_for(spec, text);
         let shared = Rc::clone(&self.toasts);
         ToastRegistry::play_card(
             &shared,

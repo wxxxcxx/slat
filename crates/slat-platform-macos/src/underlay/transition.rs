@@ -2,7 +2,8 @@
 //! transitions. Pure Rust so mid-flight redirection never decodes a stale
 //! `presentationLayer` across a panel resize and is unit-testable off-thread.
 
-use slat_platform_api::legacy::{BACKDROP_FOCUSED_TRANSITION_DURATION_MS, BackdropStyle, Rect};
+use crate::presentation_specs::{BACKDROP_FOCUSED_TRANSITION_DURATION_MS, BackdropStyle};
+use slat_platform_api::legacy::Rect;
 use std::time::Instant;
 
 /// Default duration (seconds) for focus/maximize frame transitions.

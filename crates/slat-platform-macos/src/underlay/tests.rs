@@ -1,7 +1,9 @@
 use super::plan::{UnderlayPlan, panel_frame, panel_layer_rect, union};
+use crate::presentation_specs::{
+    BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropPresentationSpec, BackdropStateStyle,
+};
 use slat_platform_api::legacy::{
-    BACKDROP_MAXIMIZED_BORDER_WIDTH, BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropColor,
-    BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropSurface,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, BackdropColor, BackdropState, BackdropSurface,
     BackdropSurfaceKey, LayoutPadding, LogicalWindowId, PresentationColor, Rect,
     maximize_target_rect, maximized_border_rect,
 };
@@ -350,7 +352,7 @@ fn every_band_state_shares_one_panel_level_and_behavior() {
         };
         assert_eq!(
             style.window_level,
-            slat_platform_api::legacy::BACKDROP_BAND_WINDOW_LEVEL,
+            crate::presentation_specs::BACKDROP_BAND_WINDOW_LEVEL,
             "{state:?}"
         );
         assert_eq!(
@@ -394,8 +396,8 @@ fn only_the_maximized_band_requests_a_soft_glow() {
     assert_eq!(
         maximized.glow(),
         Some((
-            slat_platform_api::legacy::BACKDROP_MAXIMIZED_GLOW_RADIUS,
-            slat_platform_api::legacy::BACKDROP_MAXIMIZED_GLOW_OPACITY
+            crate::presentation_specs::BACKDROP_MAXIMIZED_GLOW_RADIUS,
+            crate::presentation_specs::BACKDROP_MAXIMIZED_GLOW_OPACITY
         ))
     );
     for state in [
@@ -473,7 +475,7 @@ fn focus_to_maximize_reuses_the_same_focused_key_and_pads_transition_panel_for_g
     let target_panel = panel_frame(&plan).expect("maximized panel frame");
     let transition =
         super::animate::transition_panel_frame(focused_rect, focused_style, target_panel);
-    let glow = slat_platform_api::legacy::BACKDROP_MAXIMIZED_GLOW_RADIUS;
+    let glow = crate::presentation_specs::BACKDROP_MAXIMIZED_GLOW_RADIUS;
     assert!(transition.origin.x <= max_rect.origin.x - glow);
     assert!(transition.origin.y <= max_rect.origin.y - glow);
     assert!(

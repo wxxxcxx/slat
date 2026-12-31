@@ -5,10 +5,11 @@
 
 use super::plan::{padded_panel_rect, union};
 pub(super) use super::transition::{ActiveFocusTransition, focus_transition_duration};
+use crate::presentation_specs::BackdropStyle;
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
 use objc2_core_graphics::CGColor;
-use slat_platform_api::legacy::{BackdropStyle, Rect};
+use slat_platform_api::legacy::Rect;
 use std::time::Instant;
 
 impl ActiveFocusTransition {

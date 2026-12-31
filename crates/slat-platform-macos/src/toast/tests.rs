@@ -9,10 +9,10 @@ use super::facts::ToastWindowFacts;
 use super::presenter::SyncPlan;
 use super::presenter::ToastRoutes;
 use crate::presentation;
+use crate::presentation_specs::{PresentationWindowLevel, ToastWindowPresentationSpec};
 use objc2_app_kit::{NSFloatingWindowLevel, NSWindowCollectionBehavior};
-use slat_platform_api::legacy::{
-    DisplayId, PresentationWindowLevel, Rect, ToastWindowPresentationSpec,
-};
+use slat_platform_api::legacy::{DisplayId, Rect};
+use slat_platform_api::{ToastPosition, ToastSpec};
 
 fn display(id: &str) -> DisplayId {
     DisplayId(id.to_string())
@@ -65,11 +65,16 @@ fn the_toast_window_policy_resolves_to_all_four_collection_bits() {
 /// may paint over another application's full screen.
 #[test]
 fn the_interaction_overlay_does_not_join_the_full_screen_auxiliary_set() {
-    let overlay = slat_platform_api::legacy::InteractionPresentationSpec::default();
-    let behavior = presentation::behavior(overlay.collection_behavior);
+    let behavior =
+        presentation::behavior(crate::presentation_specs::PresentationCollectionBehavior {
+            transient: true,
+            ignores_cycle: true,
+            can_join_all_spaces: false,
+            full_screen_auxiliary: false,
+        });
     assert!(!behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
     assert_eq!(
-        presentation::window_level(overlay.handle_window_level),
+        presentation::window_level(crate::presentation_specs::PresentationWindowLevel::Floating),
         NSFloatingWindowLevel
     );
 }
@@ -196,11 +201,11 @@ fn an_unsynced_display_is_registered_by_the_toast_itself() {
 /// the display: the window never re-picks a position of its own.
 #[test]
 fn the_toast_box_stays_the_visible_frames_top_centre() {
-    let spec = slat_platform_api::legacy::ToastPresentationSpec {
-        position: slat_platform_api::legacy::ToastPosition::TopCenter,
-        ..slat_platform_api::legacy::ToastPresentationSpec::default()
+    let spec = ToastSpec {
+        position: ToastPosition::TopCenter,
+        ..ToastSpec::default()
     };
-    let box_rect = spec.toast_rect(visible_frame());
+    let box_rect = crate::presentation_specs::toast::toast_rect(&spec, visible_frame());
     assert_eq!(
         box_rect.origin.x,
         visible_frame().origin.x + (visible_frame().size.width - box_rect.size.width) / 2.0
@@ -247,7 +252,7 @@ fn the_window_facts_report_every_appkit_bit_they_read() {
 
     // A window that joined only the current Space reports the missing bits.
     let current_space_only =
-        presentation::behavior(slat_platform_api::legacy::PresentationCollectionBehavior {
+        presentation::behavior(crate::presentation_specs::PresentationCollectionBehavior {
             transient: true,
             ignores_cycle: true,
             can_join_all_spaces: false,

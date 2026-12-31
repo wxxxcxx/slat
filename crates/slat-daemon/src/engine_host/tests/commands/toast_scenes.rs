@@ -30,7 +30,7 @@ fn toasts(interaction: &RecordingInteraction) -> Vec<ToastRecord> {
     interaction.toasts.borrow().clone()
 }
 
-fn primary_of(text: slat_platform_api::legacy::ToastText) -> String {
+fn primary_of(text: slat_platform_api::ToastText) -> String {
     text.primary
 }
 
@@ -96,12 +96,12 @@ fn the_configured_toast_style_reaches_the_presentation_seam() {
     assert_eq!(spec.duration_ms, 1234, "configured dwell crosses the seam");
     assert_eq!(
         spec.fade_ms,
-        slat_platform_api::legacy::TOAST_FADE_DURATION_MS,
+        slat_platform_api::ToastSpec::default().fade_ms,
         "the built-in fade still applies"
     );
     assert_eq!(
         spec.position,
-        slat_platform_api::legacy::ToastPosition::BottomRight,
+        slat_platform_api::ToastPosition::BottomRight,
         "configured position crosses the seam"
     );
     assert!(
@@ -114,18 +114,16 @@ fn the_configured_toast_style_reaches_the_presentation_seam() {
     );
     assert_eq!(
         spec.stroke.color,
-        slat_platform_api::legacy::BackdropColor::Semantic(
-            slat_platform_api::legacy::PresentationColor::Accent
-        ),
+        slat_platform_api::ToastColor::Accent,
         "configured stroke colour crosses the seam"
     );
     assert_eq!(
         spec.corner_radius,
-        slat_platform_api::legacy::TOAST_CORNER_RADIUS
+        slat_platform_api::ToastSpec::default().corner_radius
     );
     assert_eq!(
         spec.background_alpha,
-        slat_platform_api::legacy::TOAST_BACKGROUND_ALPHA
+        slat_platform_api::ToastSpec::default().background_alpha
     );
 }
 
@@ -147,7 +145,7 @@ fn the_tiling_switch_announces_what_it_reached() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![slat_platform_api::legacy::TOAST_TILING_OFF.to_string()],
+        vec![slat_platform_api::TOAST_TILING_OFF.to_string()],
         "the switch really went off, so the hint says so"
     );
 
@@ -160,7 +158,7 @@ fn the_tiling_switch_announces_what_it_reached() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![slat_platform_api::legacy::TOAST_TILING_ON.to_string()]
+        vec![slat_platform_api::TOAST_TILING_ON.to_string()]
     );
     let shown = toasts(&interaction);
     assert_eq!(
@@ -199,7 +197,7 @@ fn the_maximize_toggle_announces_which_way_the_mode_went() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![slat_platform_api::legacy::TOAST_MAXIMIZE_ON.to_string()],
+        vec![slat_platform_api::TOAST_MAXIMIZE_ON.to_string()],
         "the press really turned Maximize on, so the hint says so"
     );
     assert_eq!(
@@ -217,7 +215,7 @@ fn the_maximize_toggle_announces_which_way_the_mode_went() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![slat_platform_api::legacy::TOAST_MAXIMIZE_OFF.to_string()]
+        vec![slat_platform_api::TOAST_MAXIMIZE_OFF.to_string()]
     );
 }
 
@@ -249,7 +247,7 @@ fn a_refused_maximize_toggle_sends_nothing() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "Window cannot be maximized"
         )],
         "a refused maximize press announces why it could not execute"
@@ -321,7 +319,7 @@ fn the_window_layer_toggle_announces_the_layer_it_reached() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![slat_platform_api::legacy::TOAST_FLOATING.to_string()],
+        vec![slat_platform_api::TOAST_FLOATING.to_string()],
         "the window really moved to the Floating layer"
     );
 
@@ -334,7 +332,7 @@ fn the_window_layer_toggle_announces_the_layer_it_reached() {
     );
     assert_eq!(
         primaries(&interaction),
-        vec![slat_platform_api::legacy::TOAST_TILING.to_string()]
+        vec![slat_platform_api::TOAST_TILING.to_string()]
     );
 }
 
@@ -359,7 +357,7 @@ fn a_rejected_window_layer_toggle_sends_nothing() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "Cannot toggle window layer"
         )],
         "a refused layer toggle announces why it could not execute"
@@ -427,7 +425,7 @@ fn a_refused_ratio_cycle_sends_nothing() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "Only tiled windows can resize ratio"
         )],
         "a refused ratio cycle announces why it could not execute"
@@ -447,13 +445,10 @@ fn a_stage_manager_pause_sends_its_reason_and_resume_stays_silent() {
     host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
     let shown = toasts(&interaction);
     assert_eq!(shown.len(), 1, "one pause hint: {shown:?}");
-    assert_eq!(
-        shown[0].1.primary,
-        slat_platform_api::legacy::TOAST_TILING_PAUSED
-    );
+    assert_eq!(shown[0].1.primary, slat_platform_api::TOAST_TILING_PAUSED);
     assert_eq!(
         shown[0].1.secondary.as_deref(),
-        Some(slat_platform_api::legacy::TOAST_REASON_STAGE_MANAGER),
+        Some(slat_platform_api::TOAST_REASON_STAGE_MANAGER),
         "the reason line says where the pause came from"
     );
 
@@ -496,7 +491,7 @@ fn a_display_focus_names_the_display_it_landed_on() {
     assert_eq!(shown.len(), 1, "one display hint: {shown:?}");
     assert_eq!(
         shown[0].1,
-        slat_platform_api::legacy::ToastText::new("Right"),
+        slat_platform_api::ToastText::new("Right"),
         "the hint is the target display's system name"
     );
     assert_eq!(
@@ -565,10 +560,7 @@ fn a_cross_display_container_move_names_the_target_display() {
     );
     let shown = toasts(&interaction);
     assert_eq!(shown.len(), 1, "one display hint: {shown:?}");
-    assert_eq!(
-        shown[0].1,
-        slat_platform_api::legacy::ToastText::new("Right")
-    );
+    assert_eq!(shown[0].1, slat_platform_api::ToastText::new("Right"));
     assert_eq!(shown[0].0, DisplayId("right".into()));
 }
 
@@ -622,7 +614,7 @@ fn a_failed_display_focus_sends_no_hint() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "Could not focus display"
         )],
         "a failed display focus announces why it did not execute"
@@ -657,7 +649,7 @@ fn a_failed_cross_display_container_move_sends_no_hint() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "Could not move window"
         )],
         "a failed cross-display move announces why it did not execute"
@@ -693,7 +685,7 @@ fn moving_a_window_to_a_fullscreen_space_warns_the_user() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "Cannot move to fullscreen Space"
         )]
     );
@@ -722,7 +714,7 @@ fn focus_and_swap_with_no_neighbour_warn_the_user() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "No window in that direction"
         )]
     );
@@ -739,7 +731,7 @@ fn focus_and_swap_with_no_neighbour_warn_the_user() {
             .into_iter()
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
-        vec![slat_platform_api::legacy::ToastText::warning(
+        vec![slat_platform_api::ToastText::warning(
             "No window to swap in that direction"
         )]
     );
@@ -765,8 +757,7 @@ fn out_of_range_space_switch_warns_with_detail() {
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
         vec![
-            slat_platform_api::legacy::ToastText::warning("Target Space not found")
-                .with_detail("Space 9")
+            slat_platform_api::ToastText::warning("Target Space not found").with_detail("Space 9")
         ]
     );
 }
@@ -805,8 +796,8 @@ fn protected_quit_app_and_fullscreen_without_focus_warn_the_user() {
             .map(|(_, text, _, _)| text)
             .collect::<Vec<_>>(),
         vec![
-            slat_platform_api::legacy::ToastText::warning("Protected app cannot be quit"),
-            slat_platform_api::legacy::ToastText::warning("No focused window"),
+            slat_platform_api::ToastText::warning("Protected app cannot be quit"),
+            slat_platform_api::ToastText::warning("No focused window"),
         ]
     );
 }

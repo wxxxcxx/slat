@@ -7,10 +7,7 @@
 //! The state model is Idle (fully transparent) / Hover (immediate, half
 //! transparent) / Dragging (highlighted).
 
-use crate::legacy::{
-    Rect, SPLIT_DIVIDER_EXIT_DELAY, SplitDividerPresentationSpec, SplitOrientation,
-};
-use std::time::Instant;
+use crate::legacy::{Rect, SplitDividerPresentationSpec, SplitOrientation};
 
 /// The gap the divider spans between two adjacent windows, in points.
 ///
@@ -82,85 +79,13 @@ pub fn divider_rect(
 
 pub use slat_platform_api::SplitDividerState;
 
-/// Pure reveal state machine for one Split Divider. The caller judges pointer
-/// membership against the divider's visible difference and feeds the verdict
-/// in; every method takes the event time, so tests drive the clock.
-///
-/// The reveal has no enter delay: a pointer inside an un-occluded pixel shows
-/// the divider on that event. The hide is debounced by
-/// [`SPLIT_DIVIDER_EXIT_DELAY`] so a crossing back inside cancels it.
-#[derive(Debug, Default)]
-pub struct SplitDividerHover {
-    state: SplitDividerState,
-    deadline: Option<Instant>,
-}
-
-impl SplitDividerHover {
-    pub const fn state(&self) -> SplitDividerState {
-        self.state
-    }
-
-    /// Whether the divider should currently paint anything.
-    pub const fn presents(&self) -> bool {
-        self.state.is_visible()
-    }
-
-    /// The pointer crossed the visible region's boundary. `Enter` is immediate;
-    /// `Leave` only starts the exit clock, and re-entering inside it cancels
-    /// the hide instead of restarting a transition.
-    pub fn pointer_moved(&mut self, inside: bool, now: Instant) {
-        if self.state == SplitDividerState::Dragging {
-            // A drag owns the pointer until it ends; hover cannot override it.
-            return;
-        }
-        if inside {
-            self.state = SplitDividerState::Hover;
-            self.deadline = None;
-        } else if self.state == SplitDividerState::Hover {
-            self.deadline = Some(now + SPLIT_DIVIDER_EXIT_DELAY);
-        }
-    }
-
-    /// Advance the running exit deadline to `now`.
-    pub fn advance(&mut self, now: Instant) {
-        let Some(deadline) = self.deadline else {
-            return;
-        };
-        if now < deadline {
-            return;
-        }
-        self.state = SplitDividerState::Idle;
-        self.deadline = None;
-    }
-
-    /// The drag begins (`true`) or ends (`false`). A finished drag drops to
-    /// Idle; the next pointer verdict re-hovers.
-    pub fn set_dragging(&mut self, dragging: bool) {
-        if dragging {
-            self.state = SplitDividerState::Dragging;
-            self.deadline = None;
-        } else if self.state == SplitDividerState::Dragging {
-            self.state = SplitDividerState::Idle;
-            self.deadline = None;
-        }
-    }
-
-    /// Space switches, pause, tiling-off and a vanished placement reset the
-    /// hover context: hover is a pointer fact about one divider.
-    pub fn reset(&mut self) {
-        self.state = SplitDividerState::Idle;
-        self.deadline = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        RAIL_FADE_LOCATIONS, SplitDividerHover, SplitDividerState, divider_line_thickness,
-        divider_pill_length, divider_rect, divider_thickness, seam_gap,
+        RAIL_FADE_LOCATIONS, SplitDividerState, divider_line_thickness, divider_pill_length,
+        divider_rect, divider_thickness, seam_gap,
     };
     use crate::legacy::{Rect, SplitDividerPresentationSpec, SplitOrientation};
-    use std::time::{Duration, Instant};
 
     #[test]
     fn the_hot_zone_spans_the_whole_seam() {
@@ -226,80 +151,5 @@ mod tests {
     fn the_rail_fades_symmetrically_at_both_ends() {
         assert_eq!(RAIL_FADE_LOCATIONS, [0.0, 0.15, 0.85, 1.0]);
         assert!(RAIL_FADE_LOCATIONS.windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    #[test]
-    fn a_pointer_inside_the_hot_zone_reveals_with_no_delay() {
-        let now = Instant::now();
-        let mut hover = SplitDividerHover::default();
-        assert_eq!(hover.state(), SplitDividerState::Idle);
-        assert!(!hover.presents());
-
-        hover.pointer_moved(true, now);
-        assert_eq!(hover.state(), SplitDividerState::Hover);
-        assert!(hover.presents());
-    }
-
-    #[test]
-    fn leaving_the_hot_zone_hides_after_one_hundred_and_twenty_milliseconds() {
-        let now = Instant::now();
-        let mut hover = SplitDividerHover::default();
-        hover.pointer_moved(true, now);
-        hover.pointer_moved(false, now);
-        // The exit is debounced, not instant.
-        assert_eq!(hover.state(), SplitDividerState::Hover);
-        hover.advance(now + Duration::from_millis(119));
-        assert_eq!(hover.state(), SplitDividerState::Hover);
-        hover.advance(now + Duration::from_millis(120));
-        assert_eq!(hover.state(), SplitDividerState::Idle);
-    }
-
-    #[test]
-    fn re_entering_inside_the_exit_delay_cancels_the_hide() {
-        let now = Instant::now();
-        let mut hover = SplitDividerHover::default();
-        hover.pointer_moved(true, now);
-        hover.pointer_moved(false, now);
-        hover.pointer_moved(true, now + Duration::from_millis(60));
-        hover.advance(now + Duration::from_millis(500));
-        assert_eq!(hover.state(), SplitDividerState::Hover);
-    }
-
-    #[test]
-    fn a_leave_while_idle_is_not_a_transition() {
-        let now = Instant::now();
-        let mut hover = SplitDividerHover::default();
-        hover.pointer_moved(false, now);
-        hover.advance(now + Duration::from_secs(1));
-        assert_eq!(hover.state(), SplitDividerState::Idle);
-    }
-
-    #[test]
-    fn dragging_outranks_hover_and_hides_everything_on_release() {
-        let now = Instant::now();
-        let mut hover = SplitDividerHover::default();
-        hover.pointer_moved(true, now);
-        hover.set_dragging(true);
-        assert_eq!(hover.state(), SplitDividerState::Dragging);
-        // Hover verdicts cannot pull a drag out of its state.
-        hover.pointer_moved(false, now);
-        hover.advance(now + Duration::from_secs(1));
-        assert_eq!(hover.state(), SplitDividerState::Dragging);
-
-        hover.set_dragging(false);
-        assert_eq!(hover.state(), SplitDividerState::Idle);
-        hover.pointer_moved(true, now);
-        assert_eq!(hover.state(), SplitDividerState::Hover);
-    }
-
-    #[test]
-    fn resetting_drops_every_pending_hide() {
-        let now = Instant::now();
-        let mut hover = SplitDividerHover::default();
-        hover.pointer_moved(true, now);
-        hover.pointer_moved(false, now);
-        hover.reset();
-        hover.advance(now + Duration::from_secs(1));
-        assert_eq!(hover.state(), SplitDividerState::Idle);
     }
 }

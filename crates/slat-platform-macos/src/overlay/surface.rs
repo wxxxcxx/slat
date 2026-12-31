@@ -1,9 +1,7 @@
+use crate::presentation_specs::{BackdropOverlayPaint, BackdropPresentationSpec};
 use objc2::rc::Retained;
 use objc2_quartz_core::CALayer;
-use slat_platform_api::legacy::{
-    BackdropOverlayPaint, BackdropPresentationSpec, BackdropState, BackdropSurface,
-    BackdropSurfaceKey, Rect,
-};
+use slat_platform_api::legacy::{BackdropState, BackdropSurface, BackdropSurfaceKey, Rect};
 use std::collections::BTreeMap;
 
 pub(super) struct DecorationLayer {

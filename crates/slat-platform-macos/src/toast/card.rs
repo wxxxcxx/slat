@@ -4,6 +4,10 @@
 
 use crate::overlay::without_implicit_animations;
 use crate::presentation;
+use crate::presentation_specs::{
+    TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP, TOAST_SHADOW_COLOR,
+    TOAST_TITLE_FONT_SIZE,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
@@ -14,10 +18,16 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
-use slat_platform_api::legacy::{
-    BackdropPaint, TOAST_DETAIL_FONT_SIZE, TOAST_ICON_BADGE_SIZE, TOAST_ICON_TEXT_GAP,
-    TOAST_SHADOW_COLOR, TOAST_TITLE_FONT_SIZE, ToastLevel, ToastPresentationSpec, ToastText,
-};
+use slat_platform_api::{ToastLevel, ToastSpec, ToastText};
+
+fn level_symbol_name(level: ToastLevel) -> &'static str {
+    match level {
+        ToastLevel::Info => "info.circle.fill",
+        ToastLevel::Success => "checkmark.circle.fill",
+        ToastLevel::Warning => "exclamationmark.triangle.fill",
+        ToastLevel::Error => "xmark.circle.fill",
+    }
+}
 
 /// One built native notification card. Its lifetime is sampled per tick by
 /// `ToastRegistry::advance`.
@@ -31,7 +41,7 @@ pub(super) fn build_toast_card(
     marker: MainThreadMarker,
     frame: NSRect,
     text: &ToastText,
-    spec: &ToastPresentationSpec,
+    spec: &ToastSpec,
 ) -> Result<ToastCard, String> {
     let local_bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
 
@@ -52,11 +62,7 @@ pub(super) fn build_toast_card(
         container_layer.setCornerRadius(spec.corner_radius);
         let stroke_width = spec.stroke.width.max(0.0);
         if stroke_width > 0.0 {
-            let stroke_color = presentation::backdrop_color(BackdropPaint {
-                color: spec.stroke.color,
-                alpha: 1.0,
-            })
-            .CGColor();
+            let stroke_color = presentation::toast_color(spec.stroke.color, 1.0).CGColor();
             container_layer.setBorderWidth(stroke_width);
             container_layer.setBorderColor(Some(&stroke_color));
         } else {
@@ -65,11 +71,7 @@ pub(super) fn build_toast_card(
             container_layer.setBorderColor(Some(&border));
         }
         container_layer.setShadowColor(Some(
-            &presentation::backdrop_color(BackdropPaint {
-                color: TOAST_SHADOW_COLOR,
-                alpha: 1.0,
-            })
-            .CGColor(),
+            &presentation::toast_color(TOAST_SHADOW_COLOR, 1.0).CGColor(),
         ));
         container_layer.setShadowOpacity(if spec.shadow.enabled {
             spec.shadow.opacity as f32
@@ -135,7 +137,7 @@ fn build_card_content(
     marker: MainThreadMarker,
     bounds: NSRect,
     text: &ToastText,
-    spec: &ToastPresentationSpec,
+    spec: &ToastSpec,
 ) -> Retained<NSView> {
     let content = NSView::initWithFrame(NSView::alloc(marker), bounds);
     let accent = level_color(text.level);
@@ -165,7 +167,7 @@ fn build_card_content(
     let icon_view = NSImageView::initWithFrame(NSImageView::alloc(marker), glyph_frame);
     icon_view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
     if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str(text.level.symbol_name()),
+        &NSString::from_str(level_symbol_name(text.level)),
         None,
     ) {
         icon_view.setImage(Some(&image));

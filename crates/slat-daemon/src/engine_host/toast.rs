@@ -30,9 +30,9 @@
 //! exception: it is announced ahead of the platform gesture, and a refusal
 //! rolls the edge back instead of retracting the already-drawn hint.
 
-use super::toast_api::{api_toast_spec, api_toast_text};
 use super::*;
-use slat_platform_api::legacy::{ToastPresentationSpec, ToastText, WindowClass};
+use slat_platform_api::legacy::WindowClass;
+use slat_platform_api::{ToastSpec, ToastText};
 
 /// The daemon's Space-Toast state: the last Space the engine presented.
 ///
@@ -204,17 +204,16 @@ where
         if !self.desktop_io_enabled {
             return;
         }
-        let Some(spec) = ToastPresentationSpec::from_config(&self.spaces.config().toast) else {
+        let Some(spec) = ToastSpec::from_config(&self.spaces.config().toast) else {
             return;
         };
-        let spec = api_toast_spec(&spec);
         self.presentation_port.present_toast(
             &display.id,
             slat_platform_api::ToastFrame {
                 display_frame: display.frame,
                 visible_frame: display.visible_frame,
             },
-            &api_toast_text(text),
+            text,
             &spec,
         );
     }
