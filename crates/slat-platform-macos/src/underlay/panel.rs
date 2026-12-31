@@ -274,12 +274,12 @@ impl UnderlayPanel {
                     Self::place_rect(key_layer, active.to_rect, self.frame);
                     key_layer.layer.setCornerRadius(active.to_corner_radius);
                 });
-                if let Some((_, _, target_frame)) = target {
-                    if target_frame != self.frame {
-                        self.set_frame(target_frame);
-                        for layer in self.layers.values_mut() {
-                            Self::place_rect(layer, layer.surface.rect, self.frame);
-                        }
+                if let Some((_, _, target_frame)) = target
+                    && target_frame != self.frame
+                {
+                    self.set_frame(target_frame);
+                    for layer in self.layers.values_mut() {
+                        Self::place_rect(layer, layer.surface.rect, self.frame);
                     }
                 }
                 self.active_focus_transition = None;

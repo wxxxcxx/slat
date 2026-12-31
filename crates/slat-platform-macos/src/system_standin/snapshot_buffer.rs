@@ -12,7 +12,7 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSImage, NSImageView, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CALayer, CATransaction};
+use objc2_quartz_core::CATransaction;
 use std::time::{Duration, Instant};
 
 enum FadeKind {

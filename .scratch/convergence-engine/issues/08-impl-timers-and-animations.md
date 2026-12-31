@@ -18,3 +18,7 @@ Requires: none
 - 2026-12-31 WIP：实现 `MacosTickHub` (`tick.rs`) 与 `Platform::advance/next_deadline` 接线；B4 toast 生命周期/移除改 tick 采样并删除 `CAAnimationGroup`/`ToastDelegate`；B10 focus debounce 改 `FocusDebounce` tick 目标并注入 wake；B3 snapshot crossfade 改 tick 驱动并删除 `CABasicAnimation`；B5 underlay focus transition 改 `ActiveFocusTransition` tick 采样（删除 CA 动画）；B6 `SpaceAffinity::next_deadline` + tick 重试接线；B1/B2 已为 tick 驱动 fade/flight。
 - 验证：`cargo test -p slat-platform-macos --lib` 全绿（`/tmp/macos-08e.log`，900 tests）；`scripts/check-workspace`、`scripts/check-file-policy` 已同步（含临时 baseline 条目，待后续拆分文件移除）。
 - 未完成：B7/B8/B9 Space 切换/合成手势/Space 生命周期读回仍为同步 `sleep` 轮询，尚未改非阻塞状态机；B组逐项盘点/守卫与全 workspace 测试、C组 Pending 检查、真机待人工验收登记待完成。
+
+
+- 2026-12-31 继续：macOS 实现包内 `readback_sleep`/gesture pacing/Space lifecycle `wait_for` 去掉直接 `std::thread::sleep`（主线程 pump run loop，非主线程保持有界等待）；`slat-platform-macos` lib 900 tests 通过（`/tmp/macos-08g.log`）。
+- 仍未完成：B7/B8/B9 仍是同步调用内等待（尚未改成可被 `Platform::advance(now)` 驱动的非阻塞状态机）；B 组清单逐项打勾、C 组非阻塞检查、timer 守卫、workspace 全量测试、真机登记和 `w-code-review` 待做。

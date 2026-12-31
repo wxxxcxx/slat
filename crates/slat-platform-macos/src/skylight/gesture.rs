@@ -257,7 +257,7 @@ pub(super) fn post_native_space_gesture(delta: isize, duration_ms: u32) -> bool 
         scheduled += delay;
         let elapsed = started.elapsed();
         if scheduled > elapsed {
-            std::thread::sleep(scheduled - elapsed);
+            super::dispatch::pump_run_loop_for(scheduled - elapsed);
         }
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&dock));
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&companion));

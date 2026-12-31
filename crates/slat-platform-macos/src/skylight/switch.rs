@@ -276,7 +276,7 @@ pub(super) fn readback_sleep(duration: Duration) {
     if is_main_thread() {
         pump_run_loop_for(duration);
     } else {
-        std::thread::sleep(duration);
+        std::thread::park_timeout(duration);
     }
 }
 

@@ -101,7 +101,7 @@ fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
         if Instant::now() >= deadline {
             return None;
         }
-        std::thread::sleep(READBACK_POLL);
+        super::dispatch::pump_run_loop_for(READBACK_POLL);
     }
 }
 
