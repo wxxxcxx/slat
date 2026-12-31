@@ -28,3 +28,6 @@ Requires: none
 
 
 - 2026-12-31 切片 3：删除 `slat-platform-api::legacy::ports` 纯转发模块，legacy facade 直接从 `slat_platform_api` 根导出旧端口/类型；`scripts/check-workspace` allowlist 移除 `legacy/capture.rs`、`legacy/ports.rs`、`legacy/ports/mod.rs` 过期项；`cargo test -p slat-platform-api` 471 passed，`check-workspace`/`check-file-policy` 通过。
+
+
+- 2026-12-31 切片 4：移除 `slat-platform-macos` 已不再使用的 `slat-engine` 直接依赖并同步 `scripts/check-workspace` 的 `EXPECTED_DEPS`；`cargo test -p slat-platform-macos --lib` 466 passed，`check-workspace`/`check-file-policy` 通过。

@@ -41,7 +41,6 @@ EXPECTED_DEPS = {
         ("objc2-quartz-core", "normal"),
         ("objc2-screen-capture-kit", "normal"),
         ("slat-core", "normal"),
-        ("slat-engine", "normal"),
         ("slat-platform-api", "normal"),
         ("slat-window-space-worker-protocol", "normal"),
         ("slat-testkit", "dev"),
