@@ -21,3 +21,4 @@ Requires: none
 
 
 - 2026-12-31 实跑真机 core suite（run `20261231T224847-76660`，commit `75069e64`）：2 PASS / 22 FAIL / 3 BLOCKED，suite 结果 FAIL；AX 通知集合缺失（21 case）与 underlay frame 不一致为基线已知失败，额外 `RM-RULES-003` 报 bundled default loopHz 未生效（targetHz=30，疑似 rejected document loopHz=30 泄漏）；3 个 RULES case 因仅 1 个 user Space BLOCKED。证据写入 `.scratch/convergence-engine/evidence.json`，未写成通过。
+- 2027-01-01 修复后复跑真机 core suite（run `20270101T012101-52069`，clean commit `21c28da1`）：18 PASS / 0 FAIL / 9 BLOCKED；剩余 9 项全部因单显示器或仅 1 个 user Space BLOCKED，所有可自动执行 case 通过；修复集中在 AX 窗口通知、underlay/overlay/handle 探针契约、helper 激活与窗口事实序列等待、restore direct write、idle cadence、RECON 新引擎自动收敛语义和 PERF-003 drag 前置。证据已更新 `.scratch/convergence-engine/evidence.json`。
