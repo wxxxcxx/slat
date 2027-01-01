@@ -49,7 +49,7 @@ fn focus_command_activates_the_winner_and_presents_the_focused_border() {
 
 #[test]
 fn disabled_backdrop_config_still_presents_no_band() {
-    let zero_padding = slat_platform_api::legacy::LayoutPadding {
+    let zero_padding = slat_core::LayoutPadding {
         top: 0.0,
         bottom: 0.0,
         left: 0.0,
@@ -58,9 +58,9 @@ fn disabled_backdrop_config_still_presents_no_band() {
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig {
             space_padding: zero_padding,
-            backdrop: slat_platform_api::legacy::BackdropConfig {
+            backdrop: slat_core::BackdropConfig {
                 enabled: false,
-                ..slat_platform_api::legacy::BackdropConfig::default()
+                ..slat_core::BackdropConfig::default()
             },
             ..LayoutConfig::default()
         },

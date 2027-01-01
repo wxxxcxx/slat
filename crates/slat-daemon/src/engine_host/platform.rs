@@ -7,13 +7,15 @@
 
 #[cfg(test)]
 use super::{EngineDesktop, WindowWriting};
+#[cfg(test)]
+use slat_core::SpaceSwitchAnimation;
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
     SpaceId, SpaceSwitchOutcome,
 };
-use slat_platform_api::legacy::{LiveWindow, WindowId, WindowLimits};
 #[cfg(test)]
-use slat_platform_api::legacy::{SpaceSwitchAnimation, WriteIntent};
+use slat_platform_api::legacy::WriteIntent;
+use slat_platform_api::legacy::{LiveWindow, WindowId, WindowLimits};
 use slat_platform_api::{
     Capabilities, FrameSample, HotkeyBinding, HotkeyConfigureReport, InputEvent,
     MoveWindowsOutcome, Permissions, PlaceRequest, Platform, PlatformError, PlatformWindow,

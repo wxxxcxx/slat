@@ -1,7 +1,8 @@
 use crate::legacy::{
-    FocusCommand, FocusOwner, KnownSpaces, LayoutConfig, LiveWindow, LogicalWindowId, ProcessId,
-    Rect, SpaceId, Window, WindowId, WindowLayer,
+    FocusCommand, FocusOwner, KnownSpaces, LiveWindow, LogicalWindowId, ProcessId, Rect, SpaceId,
+    Window, WindowId, WindowLayer,
 };
+use slat_core::LayoutConfig;
 
 /// The window id the daemon's `FocusChanged` trace would name for this Focus
 /// Owner. Continuous consumers take the event and re-resolve it per Space.

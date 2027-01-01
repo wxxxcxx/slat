@@ -2,7 +2,8 @@ use super::support::{fixture, run};
 use crate::legacy::layout::{
     CLAMPED_RETRY_LIMIT, LayoutMemory, MismatchProgress, WindowTileState, evaluate_window_state,
 };
-use crate::legacy::{LayoutConfig, LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
+use crate::legacy::{LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
+use slat_core::LayoutConfig;
 
 #[test]
 fn manual_reconcile_rearms_a_clamped_window() {
@@ -260,7 +261,7 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
         crate::legacy::layout::calculate_offscreen_rect(
             size,
             screen,
-            crate::legacy::OffscreenCorner::BottomRight
+            slat_core::OffscreenCorner::BottomRight
         ),
         Rect::new(1009.0, 819.0, 400.0, 300.0)
     );
@@ -268,7 +269,7 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
         crate::legacy::layout::calculate_offscreen_rect(
             size,
             screen,
-            crate::legacy::OffscreenCorner::BottomLeft
+            slat_core::OffscreenCorner::BottomLeft
         ),
         Rect::new(-389.0, 819.0, 400.0, 300.0)
     );
@@ -276,7 +277,7 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
         crate::legacy::layout::calculate_offscreen_rect(
             size,
             screen,
-            crate::legacy::OffscreenCorner::Right
+            slat_core::OffscreenCorner::Right
         ),
         Rect::new(1009.0, 270.0, 400.0, 300.0)
     );
@@ -284,7 +285,7 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
         crate::legacy::layout::calculate_offscreen_rect(
             size,
             screen,
-            crate::legacy::OffscreenCorner::Left
+            slat_core::OffscreenCorner::Left
         ),
         Rect::new(-389.0, 270.0, 400.0, 300.0)
     );

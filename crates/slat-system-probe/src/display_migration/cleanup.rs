@@ -48,8 +48,8 @@ pub(super) fn restore_probe_window(
     match desktop.switch_space(
         source_space,
         &source_display.id,
-        slat_platform_api::legacy::SpaceSwitchAnimation::System,
-        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_core::SpaceSwitchAnimation::System,
+        slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     ) {
         // The probe never arms the override slot, so a readback cannot be

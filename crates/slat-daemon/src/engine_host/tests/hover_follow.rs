@@ -136,7 +136,7 @@ fn a_gesture_from_a_non_focused_slots_bar_swaps_that_window() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: bar,
     });

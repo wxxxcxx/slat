@@ -13,13 +13,13 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
     host.note_focus_event(Some(WindowId(1)));
-    assert!(host.hotkey_should_consume(domain::HotkeyAction::Maximize));
+    assert!(host.hotkey_should_consume(slat_core::HotkeyAction::Maximize));
     assert!(host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(99));
 
     host.note_focus_event(Some(WindowId(99)));
-    assert!(!host.hotkey_should_consume(domain::HotkeyAction::Maximize));
+    assert!(!host.hotkey_should_consume(slat_core::HotkeyAction::Maximize));
     assert!(!host.focused_window_is_managed());
 
     world.borrow_mut().focused_window = Some(WindowId(1));
@@ -41,7 +41,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     world.borrow_mut().focused_window = Some(WindowId(99));
     world.borrow_mut().focused_now = Some(WindowId(99));
     host.on_system_event(domain::SystemEvent::FocusChanged(Some(WindowId(99))));
-    assert!(host.hotkey_should_consume(domain::HotkeyAction::Maximize));
+    assert!(host.hotkey_should_consume(slat_core::HotkeyAction::Maximize));
     assert_eq!(
         host.spaces
             .maximize_for_space(space)
@@ -59,7 +59,7 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
     );
     assert!(!host.spaces.is_maximizing());
     assert!(
-        host.hotkey_should_consume(domain::HotkeyAction::Reconcile),
+        host.hotkey_should_consume(slat_core::HotkeyAction::Reconcile),
         "only Maximize has a conditional consumption contract"
     );
 }
@@ -269,7 +269,7 @@ fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_lay
     host.note_focus_event(Some(WindowId(1)));
     world.borrow_mut().focused_now = Some(WindowId(1));
     let display = host.target_display().unwrap().visible_frame;
-    let config = domain::LayoutConfig::default();
+    let config = slat_core::LayoutConfig::default();
     let target = maximize_rect(&config, display);
     let border_rect = border_rect(&config, display);
     let return_frame = world
@@ -645,7 +645,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
         let events = standins.events.clone();
         let host = EngineHost::new(
             LayoutConfig {
-                space_padding: domain::LayoutPadding {
+                space_padding: slat_core::LayoutPadding {
                     top: 0.0,
                     bottom: 0.0,
                     left: 0.0,
@@ -922,7 +922,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
         let events = standins.events.clone();
         let host = EngineHost::new(
             LayoutConfig {
-                space_padding: domain::LayoutPadding {
+                space_padding: slat_core::LayoutPadding {
                     top: 0.0,
                     bottom: 0.0,
                     left: 0.0,

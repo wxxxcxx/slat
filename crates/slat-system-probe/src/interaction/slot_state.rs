@@ -3,8 +3,9 @@ use super::tree_and_profiles::{tree_ratios, tree_window_ids};
 use crate::focus_floating_probes::live_frame;
 use crate::restore_probes::send_probe_rpc;
 use crate::*;
+use slat_core::LayoutConfig;
 use slat_platform_api::legacy::{
-    ContainerId, ContainerNode, ContainerTree, InteractionPresentationSpec, LayoutConfig,
+    ContainerId, ContainerNode, ContainerTree, InteractionPresentationSpec,
     SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
     WindowId, WindowTileState, evaluate_window_state_with_frame,
 };

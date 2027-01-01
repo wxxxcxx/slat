@@ -3,9 +3,8 @@ use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
     WindowTileState, apply_maximize_exit_placements, apply_maximize_layout, maximize_target_rect,
 };
-use crate::legacy::{
-    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, WindowLimits,
-};
+use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
+use slat_core::{LayoutConfig, LayoutPadding};
 use std::collections::BTreeMap;
 
 const MAXIMIZE_ANIMATED_IDS: [LogicalWindowId; 2] =
@@ -32,7 +31,7 @@ fn animated_maximize_fixture(
             left: ring,
             right: ring,
         },
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         ..LayoutConfig::default()
     });
     fixture.tree.insert_dwindle(ids, fixture.screen);
@@ -59,7 +58,7 @@ fn animated_maximize_fixture(
             offscreen_rect: crate::legacy::layout::calculate_offscreen_rect(
                 crate::legacy::Size::new(640.0, 480.0),
                 screen,
-                crate::legacy::OffscreenCorner::BottomRight,
+                slat_core::OffscreenCorner::BottomRight,
             ),
         },
     );
@@ -180,7 +179,7 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
             left: 6.0,
             right: 6.0,
         },
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         ..LayoutConfig::default()
     });
     fixture.tree.insert_dwindle(&ids, fixture.screen);
@@ -232,7 +231,7 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
         Some(crate::legacy::layout::calculate_offscreen_rect(
             other_size,
             screen,
-            crate::legacy::OffscreenCorner::BottomRight,
+            slat_core::OffscreenCorner::BottomRight,
         ))
     );
     assert_eq!(
@@ -274,7 +273,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
     let target_park = crate::legacy::layout::calculate_offscreen_rect(
         target_from.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     assert_eq!(
         fixture.state.borrow().windows[&ids[0]].frame,
@@ -310,7 +309,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
     let expected_park = crate::legacy::layout::calculate_offscreen_rect(
         other_size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     assert_eq!(
         fixture.state.borrow().windows[&ids[1]].frame,

@@ -4,9 +4,9 @@ use super::{
     PointerCursor, SplitHandleDrag, SplitHandlePlacement, split_handle_at, split_handle_placements,
 };
 use crate::legacy::{
-    ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect, SpaceId,
-    SplitDividerState, SplitOrientation,
+    ContainerNode, ContainerTree, NodeId, Point, Rect, SpaceId, SplitDividerState, SplitOrientation,
 };
+use slat_core::{LayoutConfig, LayoutPadding};
 
 fn split_tree() -> ContainerTree {
     let root = ContainerNode::split(

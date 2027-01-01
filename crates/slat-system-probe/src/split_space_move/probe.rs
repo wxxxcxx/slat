@@ -229,8 +229,8 @@ pub(crate) fn probe_window_chain_space_move(
     let _ = desktop.switch_space(
         source_space,
         &display.id,
-        slat_platform_api::legacy::SpaceSwitchAnimation::System,
-        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_core::SpaceSwitchAnimation::System,
+        slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     let _ = fs::remove_file(&socket);

@@ -9,6 +9,6 @@ mod table;
 mod tests;
 
 pub use action::HotkeyAction;
-pub use chord::{KeyChord, KeyChordError, KeyModifiers};
+pub use chord::{KeyChord, KeyChordError};
 pub use command::{HotkeyCommand, HotkeyCommandError};
 pub use table::{KeyBinding, KeyBindingTable};

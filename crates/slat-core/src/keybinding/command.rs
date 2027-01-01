@@ -1,5 +1,5 @@
 use super::action::HotkeyAction;
-use crate::legacy::{
+use crate::{
     DestroySpaceTarget, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction,
     MoveSpaceTarget, SpaceTarget,
 };

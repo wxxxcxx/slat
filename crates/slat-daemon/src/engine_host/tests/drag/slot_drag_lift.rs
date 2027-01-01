@@ -121,7 +121,7 @@ fn target_point(host: &LiftHost) -> Point {
 
 fn mouse_down(rig: &mut LiftRig, point: Point) {
     rig.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });

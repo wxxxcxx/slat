@@ -302,9 +302,9 @@ impl Platform for MacosPlatform {
         origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {
         let mode = match mode {
-            SwitchMode::Instant => slat_platform_api::SpaceSwitchAnimation::Instant,
-            SwitchMode::Slide => slat_platform_api::SpaceSwitchAnimation::Stretch,
-            SwitchMode::Custom => slat_platform_api::SpaceSwitchAnimation::System,
+            SwitchMode::Instant => slat_core::SpaceSwitchAnimation::Instant,
+            SwitchMode::Slide => slat_core::SpaceSwitchAnimation::Stretch,
+            SwitchMode::Custom => slat_core::SpaceSwitchAnimation::System,
         };
         self.desktop
             .switch_space(target, display, mode, duration_ms, origin)

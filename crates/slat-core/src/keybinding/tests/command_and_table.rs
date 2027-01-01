@@ -1,7 +1,7 @@
-use super::super::{
-    HotkeyAction, HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers,
+use super::super::{HotkeyAction, HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord};
+use crate::{
+    DestroySpaceTarget, FocusCommand, KeyModifiers, MoveSpaceTarget, SpaceStep, SpaceTarget,
 };
-use crate::legacy::{DestroySpaceTarget, FocusCommand, MoveSpaceTarget, SpaceStep, SpaceTarget};
 
 #[test]
 fn ratio_shortcuts_parse_without_target_fields_and_accept_symbol_aliases() {
@@ -283,7 +283,7 @@ fn space_lifecycle_actions_parse_and_reject_unexpected_fields() {
         (
             Some("368"),
             None,
-            DestroySpaceTarget::SpaceId(crate::legacy::SpaceId(368)),
+            DestroySpaceTarget::SpaceId(crate::SpaceId(368)),
         ),
         (None, Some(2), DestroySpaceTarget::Index(2)),
     ] {

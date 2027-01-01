@@ -1,8 +1,7 @@
 use super::support::{apply_interactive_layout, fixture, run};
 use crate::legacy::layout::{LayoutMemory, WindowTileState, evaluate_window_state};
-use crate::legacy::{
-    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, StandInContent, WindowLimits,
-};
+use crate::legacy::{ContainerTree, LogicalWindowId, Rect, StandInContent, WindowLimits};
+use slat_core::{LayoutConfig, LayoutPadding};
 
 #[test]
 fn restoring_a_real_window_places_it_before_dismissing_the_standin() {

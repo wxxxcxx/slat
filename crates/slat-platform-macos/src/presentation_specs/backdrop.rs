@@ -2,7 +2,7 @@ use super::primitives::{
     PresentationBlending, PresentationCollectionBehavior, PresentationMaterial, PresentationState,
     PresentationWindowLevel,
 };
-use slat_platform_api::legacy::{BackdropColor, PresentationColor};
+use slat_core::{BackdropColor, PresentationColor};
 
 pub use slat_platform_api::BackdropState;
 
@@ -265,7 +265,7 @@ impl Default for BackdropPresentationSpec {
 }
 
 impl BackdropPresentationSpec {
-    pub fn from_config(config: &slat_platform_api::legacy::BackdropConfig) -> Self {
+    pub fn from_config(config: &slat_core::BackdropConfig) -> Self {
         let mut spec = Self::default();
         if !config.enabled {
             for state in BackdropState::ALL {

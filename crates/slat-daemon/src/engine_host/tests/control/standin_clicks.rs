@@ -26,7 +26,7 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     world.borrow_mut().hit_test_order.clear();
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: pointer,
     });

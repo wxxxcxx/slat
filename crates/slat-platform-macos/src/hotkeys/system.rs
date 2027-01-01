@@ -7,7 +7,7 @@ use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
     CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
-use slat_platform_api::legacy::{KeyBindingTable, KeyModifiers};
+use slat_core::{KeyBindingTable, KeyModifiers};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;

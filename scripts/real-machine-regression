@@ -1116,8 +1116,8 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-platform-api/src/legacy/focus.rs", ("focus", "engine")),
     PathAreaRule("crates/slat-platform-api/src/legacy/restore/", ("restore", "engine")),
     PathAreaRule("crates/slat-platform-api/src/legacy/rules/", ("rules", "engine")),
-    PathAreaRule("crates/slat-platform-api/src/legacy/config.rs", ("config", "engine")),
-    PathAreaRule("crates/slat-platform-api/src/legacy/keybinding/", ("input", "config")),
+    PathAreaRule("crates/slat-core/src/config.rs", ("config", "engine")),
+    PathAreaRule("crates/slat-core/src/keybinding/", ("input", "config")),
     PathAreaRule("crates/slat-platform-api/src/legacy/pointer.rs", ("input", "engine")),
     PathAreaRule(
         "crates/slat-platform-api/src/legacy/slot_drag/", ("input", "engine", "presentation")

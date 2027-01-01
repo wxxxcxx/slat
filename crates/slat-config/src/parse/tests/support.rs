@@ -1,5 +1,5 @@
 use super::super::{ConfigFormat, load_value, parse_source};
-use slat_platform_api::legacy::LayoutConfig;
+use slat_core::LayoutConfig;
 
 pub(super) fn toml(source: &str) -> String {
     source.replace('\'', "\"")

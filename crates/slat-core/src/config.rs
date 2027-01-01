@@ -1,13 +1,11 @@
 //! User-configurable layout values shared by the daemon, CLI, and config loader.
 
-use crate::legacy::KeyBinding;
-use crate::legacy::presentation::{BackdropColor, PresentationColor};
-pub use slat_core::{
-    DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping, LayoutPadding, RATIO_SHARE_MAX,
-    RATIO_SHARE_MIN,
+use crate::keybinding::KeyBinding;
+use crate::layout_params::{
+    DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping, LayoutPadding,
 };
-
-pub use slat_platform_api::SpaceSwitchAnimation;
+pub use crate::space_switch::SpaceSwitchAnimation;
+use crate::{BackdropColor, PresentationColor};
 
 /// The mode in force when no `spaceSwitchAnimation` is configured.
 pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnimation::System;
@@ -223,7 +221,7 @@ pub struct LayoutConfig {
     pub floating_move_step: f64,
     pub offscreen_corner: OffscreenCorner,
     pub snapshot_refresh_interval_ms: i64,
-    pub min_container_size: crate::legacy::Size,
+    pub min_container_size: crate::Size,
     pub window_corner_radius: f64,
     pub focus_wrapping: FocusWrapping,
     pub backdrop: BackdropConfig,
@@ -267,7 +265,7 @@ impl Default for LayoutConfig {
             floating_move_step: 24.0,
             offscreen_corner: OffscreenCorner::BottomRight,
             snapshot_refresh_interval_ms: 500,
-            min_container_size: crate::legacy::Size::new(80.0, 80.0),
+            min_container_size: crate::Size::new(80.0, 80.0),
             window_corner_radius: 10.0,
             focus_wrapping: FocusWrapping::Off,
             backdrop: BackdropConfig::default(),

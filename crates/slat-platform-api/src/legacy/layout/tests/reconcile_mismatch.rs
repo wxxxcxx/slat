@@ -2,7 +2,8 @@ use super::support::{fixture, fixture_for, run};
 use crate::legacy::layout::{
     LayoutMemory, LayoutWindowReason, LayoutWindowStatus, WindowTileState, evaluate_window_state,
 };
-use crate::legacy::{DiagnosticLevel, LayoutConfig, LogicalWindowId, Rect, WindowLimits};
+use crate::legacy::{DiagnosticLevel, LogicalWindowId, Rect, WindowLimits};
+use slat_core::LayoutConfig;
 
 #[test]
 fn an_unchanged_in_place_window_is_skipped_without_a_write() {

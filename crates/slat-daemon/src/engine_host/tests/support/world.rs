@@ -103,7 +103,7 @@ pub(crate) struct TestWorld {
     pub(crate) window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
     pub(crate) space_switch_requests: Vec<(SpaceId, DisplayId)>,
     /// The transition mode the daemon passed to the platform for each request.
-    pub(crate) space_switch_modes: Vec<slat_platform_api::legacy::SpaceSwitchAnimation>,
+    pub(crate) space_switch_modes: Vec<slat_core::SpaceSwitchAnimation>,
     pub(crate) space_switch_origins: Vec<Option<SpaceId>>,
     pub(crate) space_switch_durations_ms: Vec<u32>,
     /// Ordered desktop actions so a test can prove a Space switch happened

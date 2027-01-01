@@ -559,7 +559,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -730,7 +730,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,

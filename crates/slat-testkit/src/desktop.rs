@@ -59,7 +59,7 @@ pub struct ScriptedDesktopState {
     /// the script runs out answers `Switched`.
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
     /// Transition modes passed to `switch_space`, in call order.
-    pub space_switch_modes: Vec<slat_platform_api::SpaceSwitchAnimation>,
+    pub space_switch_modes: Vec<slat_core::SpaceSwitchAnimation>,
     /// In-flight origins passed to `switch_space`, in call order.
     pub space_switch_origins: Vec<Option<SpaceId>>,
     /// Stretch durations passed to `switch_space`, in call order (milliseconds).
@@ -273,7 +273,7 @@ impl SpaceSwitching for ScriptedDesktop {
         &self,
         space: SpaceId,
         display: &DisplayId,
-        mode: slat_platform_api::SpaceSwitchAnimation,
+        mode: slat_core::SpaceSwitchAnimation,
         duration_ms: u32,
         origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {

@@ -1,8 +1,7 @@
 use super::super::{RescueOutcome, RescueSummary, centered, is_offscreen, reanchored_park_frame};
 use crate::legacy::layout::calculate_offscreen_rect;
-use crate::legacy::{
-    DisplayId, DisplayInfo, OffscreenCorner, Rect, Size, SpaceId, SpaceInfo, SpaceType,
-};
+use crate::legacy::{DisplayId, DisplayInfo, Rect, Size, SpaceId, SpaceInfo, SpaceType};
+use slat_core::OffscreenCorner;
 
 #[test]
 fn rescue_summary_never_reports_complete_when_a_write_was_refused() {

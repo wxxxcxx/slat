@@ -31,8 +31,8 @@ fn the_maximize_ring_takes_the_widest_space_padding_side() {
         0.0
     );
     assert_eq!(
-        asymmetric.inset(crate::legacy::Rect::new(100.0, 200.0, 1000.0, 800.0)),
-        crate::legacy::Rect::new(102.0, 204.0, 990.0, 786.0),
+        asymmetric.inset(crate::Rect::new(100.0, 200.0, 1000.0, 800.0)),
+        crate::Rect::new(102.0, 204.0, 990.0, 786.0),
         "per-side padding insets each edge independently"
     );
 }
@@ -99,10 +99,7 @@ fn layout_defaults_do_not_drift_while_config_is_reworked() {
     assert_eq!(config.floating_move_step, 24.0);
     assert_eq!(config.snapshot_refresh_interval_ms, 500);
     assert_eq!(config.window_corner_radius, 10.0);
-    assert_eq!(
-        config.min_container_size,
-        crate::legacy::Size::new(80.0, 80.0)
-    );
+    assert_eq!(config.min_container_size, crate::Size::new(80.0, 80.0));
     assert_eq!(config.ratio_presets, DEFAULT_RATIO_PRESETS.to_vec());
     assert_eq!(config.ratio_step, 0.05);
     assert!(config.key_bindings.is_empty());

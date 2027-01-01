@@ -57,7 +57,7 @@ pub struct PassFacts {
     /// bounds.
     pub screen_bounds: Rect,
     /// Where parked windows wait offscreen.
-    pub offscreen_corner: crate::legacy::OffscreenCorner,
+    pub offscreen_corner: slat_core::OffscreenCorner,
     /// Configured stand-in fade-out duration for visible restores.
     pub standin_fade_out_duration_ms: u32,
 }

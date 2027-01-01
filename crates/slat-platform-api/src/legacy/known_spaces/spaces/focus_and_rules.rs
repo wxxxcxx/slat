@@ -1,9 +1,7 @@
 use super::super::state::KnownSpaceState;
 use super::KnownSpaces;
-use crate::legacy::{
-    FocusCommand, FocusDirection, FocusOwner, FocusWrapping, LayoutConfig, LogicalWindowId, Rect,
-    WindowClass,
-};
+use crate::legacy::{FocusCommand, FocusDirection, FocusOwner, LogicalWindowId, Rect, WindowClass};
+use slat_core::{FocusWrapping, LayoutConfig};
 use std::collections::BTreeSet;
 
 /// The Focus Owner a focus command resolves to, and whether it moved.

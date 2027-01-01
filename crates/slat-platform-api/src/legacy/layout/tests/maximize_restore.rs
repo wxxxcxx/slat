@@ -9,7 +9,7 @@ use crate::legacy::layout::{
 use crate::legacy::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
 
-fn maximize_rect(screen: Rect, config: &crate::legacy::LayoutConfig) -> Rect {
+fn maximize_rect(screen: Rect, config: &slat_core::LayoutConfig) -> Rect {
     maximize_target_rect(screen, config.space_padding, config.container_padding)
 }
 
@@ -24,16 +24,16 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let proxy_rect = Rect::new(500.0, 400.0, 640.0, 480.0);
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     set_live_frame(&fixture, id, offscreen_rect);
     let mut memory = LayoutMemory::default();
@@ -127,7 +127,7 @@ fn maximize_entry_unparks_a_target_an_earlier_layout_parked() {
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::ParkedRealWindow { offscreen_rect });
@@ -182,7 +182,7 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     // The record alone holds the cover fact here: Layout Memory already lost
     // the proxy, which is exactly what a second Maximize pass sees.
@@ -253,16 +253,16 @@ fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     fixture.state.borrow_mut().rejected_window = Some(id);
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(
@@ -321,16 +321,16 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let proxy_rect = Rect::new(200.0, 200.0, 640.0, 480.0);
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     set_live_frame(&fixture, id, offscreen_rect);
     let mut memory = LayoutMemory::default();
@@ -407,17 +407,17 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         WindowLimits::unconstrained(),
     );
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let proxy_rect = Rect::new(200.0, 200.0, 640.0, 480.0);
     let neighbour_rect = Rect::new(500.0, 100.0, 480.0, 300.0);
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     {
         let mut state = fixture.state.borrow_mut();
@@ -526,17 +526,17 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         maximized.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(
@@ -607,10 +607,10 @@ fn exit_capture_fixture(id: LogicalWindowId) -> (Fixture, Rect) {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     fixture
@@ -653,7 +653,7 @@ fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         maximized.size,
         fixture.screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(
@@ -706,7 +706,7 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         proxy_rect.size,
         fixture.screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
@@ -761,10 +761,10 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
@@ -830,17 +830,17 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = crate::legacy::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
     let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
         proxy_rect.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));

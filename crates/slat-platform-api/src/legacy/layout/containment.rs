@@ -1,6 +1,7 @@
 use super::effect::LayoutEffect;
 use super::reconcile::in_place;
-use crate::legacy::{LayoutConfig, OffscreenCorner, Rect, Size, WindowLimits};
+use crate::legacy::{Rect, Size, WindowLimits};
+use slat_core::{LayoutConfig, OffscreenCorner};
 
 pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;

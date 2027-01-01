@@ -1,9 +1,10 @@
 use super::super::SlotDragState;
 use crate::legacy::{
-    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
-    LayoutMemory, LayoutPadding, LogicalWindowId, NodeId, Point, Rect, SlotDragContext,
-    SlotDragWindowRect, SlotProfile, SpaceId, SplitOrientation,
+    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory,
+    LogicalWindowId, NodeId, Point, Rect, SlotDragContext, SlotDragWindowRect, SlotProfile,
+    SpaceId, SplitOrientation,
 };
+use slat_core::{LayoutConfig, LayoutPadding};
 
 fn tree() -> ContainerTree {
     let root = ContainerNode::split(

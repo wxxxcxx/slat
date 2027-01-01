@@ -1,9 +1,10 @@
 use super::support::{ax_pending, live, slot, state};
 use crate::legacy::{
     ChainEdge, ContainerId, ContainerSpaceMoveOutcome, ContainerSwapOutcome,
-    ContainerSwapRejection, FocusDirection, FocusOwner, FocusWrapping, LogicalWindowId, NodeId,
-    Rect, SpaceId, WindowInsertError,
+    ContainerSwapRejection, FocusDirection, FocusOwner, LogicalWindowId, NodeId, Rect, SpaceId,
+    WindowInsertError,
 };
+use slat_core::FocusWrapping;
 
 #[test]
 fn unreadable_accessibility_facts_do_not_demote_a_chain_member() {

@@ -1,4 +1,3 @@
-use super::PresentationColor;
 use super::frame_animation::{
     FrameAnimationSpec, frame_write_axes, frame_write_budget, frame_write_operations,
     landing_write_axes,
@@ -7,15 +6,16 @@ use super::interaction::{
     InteractionPresentationSpec, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
     SlotDragHandlePresentationSpec,
 };
-use crate::legacy::{
-    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
-    WriteAxes,
-};
+use crate::legacy::WriteAxes;
 use crate::{
     TOAST_FLOATING, TOAST_MAXIMIZE_OFF, TOAST_MAXIMIZE_ON, TOAST_REASON_STAGE_MANAGER,
     TOAST_TILING, TOAST_TILING_OFF, TOAST_TILING_ON, TOAST_TILING_PAUSED, ToastText,
 };
+use slat_core::PresentationColor;
 use slat_core::Rect;
+use slat_core::{
+    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
+};
 use std::time::Duration;
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {

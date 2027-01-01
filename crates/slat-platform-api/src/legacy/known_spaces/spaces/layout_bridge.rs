@@ -32,7 +32,7 @@ impl KnownSpaces {
         screen_bounds: Rect,
     ) -> Option<(
         Vec<(LogicalWindowId, Rect)>,
-        crate::legacy::LayoutConfig,
+        slat_core::LayoutConfig,
         &mut LayoutMemory,
     )> {
         let config = self.config.clone();

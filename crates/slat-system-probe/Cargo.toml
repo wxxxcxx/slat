@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+slat-core = { path = "../slat-core" }
 slat-platform-api = { path = "../slat-platform-api" }
 block2.workspace = true
 dispatch2.workspace = true

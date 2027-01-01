@@ -1,9 +1,10 @@
 use crate::assembly::MainDispatch;
 use crate::debug_seam::system_probe_engine_loop_stall;
+use slat_core::KeyBinding;
 use slat_engine::{TickInputs, next_loop_deadline, next_tick_deadline};
 use slat_ipc::{EngineLoopStatus, RPCRequest, RPCResponse};
 use slat_platform_api::legacy::{
-    KeyBinding, PointerEvent, StageManagerObservation, SystemEvent, WindowFactChange,
+    PointerEvent, StageManagerObservation, SystemEvent, WindowFactChange,
 };
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;

@@ -5,8 +5,9 @@ use crate::legacy::layout::{
     apply_interactive_preview_with_transitions,
 };
 use crate::legacy::{
-    ContainerNode, InstantPresentation, LogicalWindowId, OffscreenCorner, Rect, Size, WindowLimits,
+    ContainerNode, InstantPresentation, LogicalWindowId, Rect, Size, WindowLimits,
 };
+use slat_core::OffscreenCorner;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The interactive landing with the presentation strategy (ticket 04):

@@ -355,7 +355,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     let limits_reads_before = world.borrow().limits_reads;
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -522,7 +522,7 @@ fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
     world.borrow_mut().fail_windows = true;
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -592,7 +592,7 @@ fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -680,7 +680,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
         .slot_advance(hover_at + slat_platform_api::legacy::SLOT_DRAG_HANDLE_ENTER_DELAY);
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -748,7 +748,7 @@ fn a_screen_covering_source_keeps_its_drag_outline_surface() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: center,
     });
@@ -834,7 +834,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
         );
 
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+            modifiers: slat_core::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: handle_center,
         });

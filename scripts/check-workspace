@@ -13,7 +13,7 @@ EXPECTED_DEPS = {
     "slat-engine": {("slat-core", "normal"), ("slat-platform-api", "normal")},
     "slat-platform-api": {("slat-core", "normal")},
     "slat-config": {
-        ("slat-platform-api", "normal"),
+        ("slat-core", "normal"),
         ("saphyr-parser", "normal"),
         ("toml_edit", "normal"),
     },
@@ -47,6 +47,7 @@ EXPECTED_DEPS = {
     },
     "slat-system-probe": {
         ("slat-platform-api", "normal"),
+        ("slat-core", "normal"),
         ("block2", "normal"),
         ("dispatch2", "normal"),
         ("libc", "normal"),
@@ -74,6 +75,7 @@ EXPECTED_DEPS = {
         ("clap", "normal"),
         ("serde_json", "normal"),
         ("slat-config", "normal"),
+        ("slat-core", "normal"),
         ("slat-ipc", "normal"),
         ("slat-platform-macos", "normal"),
     },
@@ -82,6 +84,7 @@ EXPECTED_DEPS = {
         ("slat-platform-api", "normal"),
     },
     "slat": {
+        ("slat-core", "normal"),
         ("slat-platform-api", "normal"),
         ("slat-platform-macos", "normal"),
         ("slat-cli", "normal"),
@@ -113,6 +116,8 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/chain/mod.rs"),
     Path("crates/slat-core/src/chain/profile.rs"),
     Path("crates/slat-core/src/chain/window_chain.rs"),
+    Path("crates/slat-core/src/color.rs"),
+    Path("crates/slat-core/src/config.rs"),
     Path("crates/slat-core/src/display/mod.rs"),
     Path("crates/slat-core/src/display/ownership.rs"),
     Path("crates/slat-core/src/display/types.rs"),
@@ -120,6 +125,13 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/focus.rs"),
     Path("crates/slat-core/src/geometry.rs"),
     Path("crates/slat-core/src/ids.rs"),
+    Path("crates/slat-core/src/key_modifiers.rs"),
+    Path("crates/slat-core/src/keybinding/action.rs"),
+    Path("crates/slat-core/src/keybinding/chord.rs"),
+    Path("crates/slat-core/src/keybinding/command.rs"),
+    Path("crates/slat-core/src/keybinding/mod.rs"),
+    Path("crates/slat-core/src/keybinding/parse.rs"),
+    Path("crates/slat-core/src/keybinding/table.rs"),
     Path("crates/slat-core/src/layout_params.rs"),
     Path("crates/slat-core/src/navigation/mod.rs"),
     Path("crates/slat-core/src/navigation/resolve.rs"),
@@ -136,6 +148,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/rules/matcher.rs"),
     Path("crates/slat-core/src/rules/mod.rs"),
     Path("crates/slat-core/src/space_lifecycle.rs"),
+    Path("crates/slat-core/src/space_switch.rs"),
     Path("crates/slat-config/src/error.rs"),
     Path("crates/slat-config/src/files.rs"),
     Path("crates/slat-config/src/parse.rs"),
@@ -171,7 +184,6 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform-api/src/legacy/backdrop/surfaces.rs"),
     Path("crates/slat-platform-api/src/legacy/chain/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/chain/spine.rs"),
-    Path("crates/slat-platform-api/src/legacy/config.rs"),
     Path("crates/slat-platform-api/src/legacy/engine/facts.rs"),
     Path("crates/slat-platform-api/src/legacy/engine/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/engine/types.rs"),
@@ -179,12 +191,6 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform-api/src/legacy/floating/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/floating_geometry.rs"),
     Path("crates/slat-platform-api/src/legacy/focus.rs"),
-    Path("crates/slat-platform-api/src/legacy/keybinding/action.rs"),
-    Path("crates/slat-platform-api/src/legacy/keybinding/chord.rs"),
-    Path("crates/slat-platform-api/src/legacy/keybinding/command.rs"),
-    Path("crates/slat-platform-api/src/legacy/keybinding/mod.rs"),
-    Path("crates/slat-platform-api/src/legacy/keybinding/parse.rs"),
-    Path("crates/slat-platform-api/src/legacy/keybinding/table.rs"),
     Path("crates/slat-platform-api/src/legacy/known_spaces/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/known_spaces/monocle.rs"),
     Path("crates/slat-platform-api/src/legacy/known_spaces/spaces/focus_and_rules.rs"),
@@ -231,7 +237,6 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform-api/src/legacy/observation.rs"),
     Path("crates/slat-platform-api/src/legacy/overlay/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/overlay/split_divider.rs"),
-    Path("crates/slat-platform-api/src/legacy/presentation/color.rs"),
     Path("crates/slat-platform-api/src/legacy/presentation/frame_animation.rs"),
     Path("crates/slat-platform-api/src/legacy/presentation/frame_rate.rs"),
     Path("crates/slat-platform-api/src/legacy/presentation/interaction.rs"),
@@ -367,16 +372,21 @@ PUBLIC_FILE_ALLOWLIST = {
 EXPECTED_PUBLIC_FACADE = {
     "slat-core": {
         "pub use chain::{DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry};",
+        "pub use color::{BackdropColor, PresentationColor};",
+        "pub use config::{",
         "pub use display::{",
         "pub use floating::{CoreFloatingLayer, WindowClass};",
         "pub use focus::{FocusCommand, FocusDirection, FocusOwner, SplitOrientation};",
         "pub use geometry::{Point, Rect, Size, SizeConstraints};",
         "pub use ids::{",
+        "pub use key_modifiers::KeyModifiers;",
+        "pub use keybinding::{",
         "pub use layout_params::{",
         "pub use navigation::{",
         "pub use protocol::{",
         "pub use rules::{",
         "pub use space_lifecycle::{",
+        "pub use space_switch::SpaceSwitchAnimation;",
     },
     "slat-config": {
         "pub use error::{ConfigError, ConfigFileError, ConfigWarning};",
@@ -1316,6 +1326,9 @@ def check_world_import_seams() -> None:
 CORE_FORBIDDEN_RUNTIME_TOKEN = re.compile(
     r"\b(?:std::(?:time|io|fs|net|process|thread)\b|Instant\b|SystemTime\b|Duration\b)"
 )
+# `SpaceSwitchAnimation::Instant` is a configured transition-mode name, not a
+# clock reading; only the defining module's variant references are allowed.
+CORE_INSTANT_TOKEN_ALLOWLIST = {Path("crates/slat-core/src/space_switch.rs")}
 CORE_FORBIDDEN_PUBLIC_EVENT_TOKEN = re.compile(r"\b(?:CoreEvent|handle_event)\b")
 
 
@@ -1347,7 +1360,13 @@ def check_core_invariants() -> None:
             if number in test_lines:
                 continue
             match = CORE_FORBIDDEN_RUNTIME_TOKEN.search(line)
-            if match:
+            allowed_instant = (
+                match is not None
+                and match.group(0) == "Instant"
+                and source in CORE_INSTANT_TOKEN_ALLOWLIST
+                and ("Self::Instant" in line or line.strip() == "Instant,")
+            )
+            if match and not allowed_instant:
                 fail(
                     f"slat-core production code must not use IO/clock/thread API "
                     f"{match.group(0)!r}: {source}:{number}"

@@ -1,6 +1,6 @@
 use super::types::{ReadError, WindowWriteError};
-use crate::space_switch::SpaceSwitchAnimation;
 use crate::{PlaceKind, PlaceRequest, Reach, WriteAxes};
+use slat_core::SpaceSwitchAnimation;
 use slat_core::{
     CreateSpaceOutcome, DestroySpaceOutcome, DisplayId, MoveSpaceOutcome, Point, ProcessId, Rect,
     SpaceId, SpaceSwitchOutcome, WindowId,

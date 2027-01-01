@@ -1,10 +1,10 @@
 use super::state::KnownSpaceState;
 use super::types::MaximizeState;
 use crate::legacy::{
-    ContainerTree, FocusOwner, LayoutConfig, LayoutMemory, LogicalWindowId, SlotProfile,
-    WindowChain,
+    ContainerTree, FocusOwner, LayoutMemory, LogicalWindowId, SlotProfile, WindowChain,
 };
 use slat_core::CoreFloatingLayer;
+use slat_core::LayoutConfig;
 use std::collections::BTreeSet;
 
 /// Read-only view of one Known Space. `tree()` is always a newly built Spine

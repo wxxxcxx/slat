@@ -1,8 +1,9 @@
 use super::types::{EngineCommand, EngineCommandResult, PauseReason};
 use crate::legacy::{
-    FocusCommand, FocusDirection, FocusOwner, KnownSpaces, LayoutConfig, LogicalWindowId, Rect,
-    SpaceId, WindowClass,
+    FocusCommand, FocusDirection, FocusOwner, KnownSpaces, LogicalWindowId, Rect, SpaceId,
+    WindowClass,
 };
+use slat_core::LayoutConfig;
 
 fn spaces() -> KnownSpaces {
     let mut spaces = KnownSpaces::new(LayoutConfig::default());

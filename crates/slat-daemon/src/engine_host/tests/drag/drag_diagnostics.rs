@@ -168,7 +168,7 @@ fn slot_drag_gate_still_commits_one_interactive_layout_through_producer_counts()
     let interactive_before = world.borrow().interactive_writes;
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -297,7 +297,7 @@ pub(crate) mod slot_drag_grip_states {
         // placement at all — neither revealed nor at rest.
         interaction.slot_placements.borrow_mut().clear();
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+            modifiers: slat_core::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point,
         });

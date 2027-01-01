@@ -56,17 +56,15 @@ fn focus_window_one(
 fn the_configured_toast_style_reaches_the_presentation_seam() {
     let interaction = RecordingInteraction::default();
     let config = LayoutConfig {
-        toast: slat_platform_api::legacy::ToastConfig {
+        toast: slat_core::ToastConfig {
             duration_ms: 1234,
-            position: slat_platform_api::legacy::ToastPosition::BottomRight,
+            position: slat_core::ToastPosition::BottomRight,
             shadow: false,
-            stroke: slat_platform_api::legacy::ToastStrokeConfig {
-                color: slat_platform_api::legacy::BackdropColor::Semantic(
-                    slat_platform_api::legacy::PresentationColor::Accent,
-                ),
+            stroke: slat_core::ToastStrokeConfig {
+                color: slat_core::BackdropColor::Semantic(slat_core::PresentationColor::Accent),
                 width: 2.0,
             },
-            ..slat_platform_api::legacy::ToastConfig::default()
+            ..slat_core::ToastConfig::default()
         },
         ..LayoutConfig::default()
     };

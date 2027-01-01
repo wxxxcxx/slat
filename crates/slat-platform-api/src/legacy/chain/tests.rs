@@ -1,10 +1,8 @@
 use super::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
 };
-use crate::legacy::{
-    LayoutConfig, LayoutPadding, LogicalWindowId, Rect, SpaceId, WindowTileState,
-    evaluate_window_state,
-};
+use crate::legacy::{LogicalWindowId, Rect, SpaceId, WindowTileState, evaluate_window_state};
+use slat_core::{LayoutConfig, LayoutPadding};
 
 fn config() -> LayoutConfig {
     LayoutConfig {

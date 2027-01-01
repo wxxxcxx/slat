@@ -3,10 +3,11 @@
 
 use super::super::{SlotDragState, hovered_tiled_window};
 use crate::legacy::{
-    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
-    LayoutMemory, LogicalWindowId, NodeId, Point, ProcessId, Rect, SlotDragContext, SlotProfile,
-    SpaceId, SplitOrientation, Window, WindowLayer,
+    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory,
+    LogicalWindowId, NodeId, Point, ProcessId, Rect, SlotDragContext, SlotProfile, SpaceId,
+    SplitOrientation, Window, WindowLayer,
 };
+use slat_core::LayoutConfig;
 
 fn tree() -> ContainerTree {
     let root = ContainerNode::split(

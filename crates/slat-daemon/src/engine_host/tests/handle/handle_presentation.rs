@@ -57,7 +57,7 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
 
     for start in [content_point, titlebar_point] {
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+            modifiers: slat_core::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: start,
         });
@@ -193,7 +193,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -275,7 +275,7 @@ fn split_handle_gate_still_closes_and_opens_through_producer_counts() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -374,7 +374,7 @@ impl ReleaseWorld {
     /// along the ratio axis: the gesture is live with the ratio moved.
     pub(crate) fn arm_and_drag(&mut self, offset: f64) {
         self.host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+            modifiers: slat_core::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: self.handle_centre,
         });
@@ -405,7 +405,7 @@ fn a_split_handle_drag_covers_and_parks_then_follows_with_stand_in_frames() {
     let mut world = release_world();
     let baseline_ratio = world.ratio();
     world.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: world.handle_centre,
     });
@@ -669,7 +669,7 @@ fn a_zero_delta_split_handle_release_returns_each_window_to_its_slot() {
     let mut world = release_world();
     let baseline_targets = current_layout_targets(&world.host);
     world.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: world.handle_centre,
     });

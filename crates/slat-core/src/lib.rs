@@ -8,18 +8,32 @@
 #![forbid(unsafe_code)]
 
 mod chain;
+mod color;
+mod config;
 mod display;
 mod floating;
 mod focus;
 mod geometry;
 mod ids;
+mod key_modifiers;
+mod keybinding;
 mod layout_params;
 mod navigation;
 mod protocol;
 mod rules;
 mod space_lifecycle;
+mod space_switch;
 
 pub use chain::{DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry};
+pub use color::{BackdropColor, PresentationColor};
+pub use config::{
+    BackdropConfig, BackdropStateConfig, LAYOUT_TRANSITION_DURATION_DEFAULT_MS,
+    LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig, OffscreenCorner,
+    SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
+    SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
+    STANDIN_FADE_OUT_DURATION_MAX_MS, StandInControlsConfig, TOAST_DEFAULT_DURATION_MS,
+    ToastConfig, ToastPosition, ToastStrokeConfig,
+};
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
     current_space_is_fullscreen, geometry_hint_display, owned_current_space, owner_display,
@@ -32,6 +46,11 @@ pub use geometry::{Point, Rect, Size, SizeConstraints};
 pub use ids::{
     ContainerId, ContainerIdParseError, DisplayId, LogicalWindowId, NodeId, ProcessId, SpaceId,
     SpaceType, SurfaceId, WindowId, WindowLayer,
+};
+pub use key_modifiers::KeyModifiers;
+pub use keybinding::{
+    HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
+    KeyChordError,
 };
 pub use layout_params::{
     DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping, LayoutPadding, RATIO_SHARE_MAX,
@@ -59,3 +78,4 @@ pub use space_lifecycle::{
     CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,
     plan_destroy_space, plan_move_space,
 };
+pub use space_switch::SpaceSwitchAnimation;

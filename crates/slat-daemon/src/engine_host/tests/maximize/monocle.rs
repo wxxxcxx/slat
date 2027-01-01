@@ -603,7 +603,7 @@ pub(super) fn animated_monocle_host() -> (
     let standins = RecordingEngineStandIns::default();
     let (host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,

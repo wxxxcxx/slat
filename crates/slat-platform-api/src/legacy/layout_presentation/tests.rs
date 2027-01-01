@@ -6,7 +6,7 @@ fn command_pass(screen: Rect) -> PassFacts {
         origin: PassOrigin::Command,
         space_visibility: SpaceVisibility::Visible,
         screen_bounds: screen,
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
     }
 }

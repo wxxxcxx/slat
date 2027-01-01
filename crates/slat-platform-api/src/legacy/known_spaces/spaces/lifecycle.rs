@@ -2,9 +2,10 @@ use super::super::state::KnownSpaceState;
 use super::super::types::{KnownSpaceSwitchOutcome, SpaceCreationOutcome};
 use super::super::view::KnownSpaceView;
 use crate::legacy::{
-    ContainerTree, LayoutConfig, LayoutMemory, LogicalWindowId, SlotProfile, SpaceId, WindowClass,
+    ContainerTree, LayoutMemory, LogicalWindowId, SlotProfile, SpaceId, WindowClass,
 };
 use slat_core::CoreFloatingLayer;
+use slat_core::LayoutConfig;
 use std::collections::BTreeMap;
 
 /// The current Known Space and every known [`KnownSpaceState`].

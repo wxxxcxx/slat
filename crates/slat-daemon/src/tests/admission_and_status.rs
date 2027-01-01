@@ -311,7 +311,7 @@ fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
 /// rather than panic or leak the press.
 #[test]
 fn hotkey_decisions_consume_every_action_even_when_the_engine_is_engaged() {
-    use slat_platform_api::legacy::HotkeyAction;
+    use slat_core::HotkeyAction;
 
     // `None` is the engaged-engine value the callback produces on
     // `try_borrow` failure.

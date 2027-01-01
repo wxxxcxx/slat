@@ -346,7 +346,7 @@ pub(super) fn apply_effect(
 pub(super) fn unpark_arm(
     effect: LayoutEffect,
     screen_bounds: Rect,
-    corner: crate::legacy::OffscreenCorner,
+    corner: slat_core::OffscreenCorner,
 ) -> Option<Rect> {
     effect.place_real_window().map(|frame| {
         super::containment::calculate_offscreen_rect(frame.size, screen_bounds, corner)

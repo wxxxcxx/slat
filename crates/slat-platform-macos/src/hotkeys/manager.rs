@@ -2,7 +2,7 @@ use super::system::{SystemLocalMonitor, SystemSessionTap};
 use super::types::{
     ActionCallback, HotkeyRecoveryStatus, HotkeyStartReport, LocalMonitorBackend, SessionTapBackend,
 };
-use slat_platform_api::legacy::{KeyBinding, KeyBindingTable};
+use slat_core::{KeyBinding, KeyBindingTable};
 use std::rc::Rc;
 
 /// Owns the session event tap and the local-monitor fallback.
@@ -20,7 +20,7 @@ pub struct GlobalHotkeyManager {
 
 impl GlobalHotkeyManager {
     pub fn new(
-        bindings: impl IntoIterator<Item = slat_platform_api::legacy::KeyBinding>,
+        bindings: impl IntoIterator<Item = slat_core::KeyBinding>,
         on_action: impl Fn(KeyBinding) -> bool + 'static,
     ) -> Self {
         Self::with_backends(

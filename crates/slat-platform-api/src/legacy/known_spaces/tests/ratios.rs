@@ -1,8 +1,9 @@
 use super::support::{assert_ratio, focus_command, live, replace_profile, state};
 use crate::legacy::{
-    FocusOwner, KnownSpaces, LayoutConfig, LayoutRatioAction, LogicalWindowId, RATIO_SHARE_MAX,
-    RATIO_SHARE_MIN, Rect, SlotProfileEditOutcome, SpaceId,
+    FocusOwner, KnownSpaces, LayoutRatioAction, LogicalWindowId, Rect, SlotProfileEditOutcome,
+    SpaceId,
 };
+use slat_core::{LayoutConfig, RATIO_SHARE_MAX, RATIO_SHARE_MIN};
 
 #[test]
 fn profile_ratio_edits_reject_invalid_values_without_mutating_profile() {
@@ -61,7 +62,7 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
     );
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(0),
-        crate::legacy::DEFAULT_RATIO_PRESETS[4],
+        slat_core::DEFAULT_RATIO_PRESETS[4],
     );
 
     let _ = focus_command(&mut spaces, crate::legacy::FocusCommand::Last, &mut focus);
@@ -73,7 +74,7 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
     // Slot 1 ratio 0.4 -> focused share 0.6 -> next preset 0.618.
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(1),
-        1.0 - crate::legacy::DEFAULT_RATIO_PRESETS[4],
+        1.0 - slat_core::DEFAULT_RATIO_PRESETS[4],
     );
 
     assert_eq!(
@@ -82,7 +83,7 @@ fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
     );
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(1),
-        1.0 - crate::legacy::DEFAULT_RATIO_PRESETS[5],
+        1.0 - slat_core::DEFAULT_RATIO_PRESETS[5],
     );
 }
 
@@ -106,7 +107,7 @@ fn a_middle_window_targets_its_own_split_not_the_outer_one() {
     );
     let profile = spaces.current_view().unwrap().slot_profile().clone();
     assert_ratio(profile.ratio(0), 0.5);
-    assert_ratio(profile.ratio(1), crate::legacy::DEFAULT_RATIO_PRESETS[4]);
+    assert_ratio(profile.ratio(1), slat_core::DEFAULT_RATIO_PRESETS[4]);
 }
 
 #[test]
@@ -130,7 +131,7 @@ fn ratio_cycle_skips_to_the_next_strictly_larger_preset_and_wraps() {
     );
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(0),
-        crate::legacy::DEFAULT_RATIO_PRESETS[0],
+        slat_core::DEFAULT_RATIO_PRESETS[0],
     );
 
     replace_profile(&mut spaces, vec![0.9]);
@@ -140,7 +141,7 @@ fn ratio_cycle_skips_to_the_next_strictly_larger_preset_and_wraps() {
     );
     assert_ratio(
         spaces.current_view().unwrap().slot_profile().ratio(0),
-        crate::legacy::DEFAULT_RATIO_PRESETS[0],
+        slat_core::DEFAULT_RATIO_PRESETS[0],
     );
 }
 
@@ -291,7 +292,7 @@ fn the_focused_share_reads_back_what_the_shortcut_just_wrote() {
         spaces
             .focused_layout_share(focus)
             .expect("a tiled focus with a split neighbour has a share"),
-        crate::legacy::DEFAULT_RATIO_PRESETS[4],
+        slat_core::DEFAULT_RATIO_PRESETS[4],
     );
 
     // The second child owns the complement: the stored ratio is the first

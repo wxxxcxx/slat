@@ -5,7 +5,6 @@
 //! module keeps only the semantic colour, lift timing and frame-animation
 //! values that other API layers consume.
 
-mod color;
 mod frame_animation;
 mod frame_rate;
 mod interaction;
@@ -13,7 +12,6 @@ mod lift;
 #[cfg(test)]
 mod tests;
 
-pub use color::{BackdropColor, PresentationColor};
 pub use frame_animation::{
     FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_GUARD_MARGIN, FrameAnimationSpec, ease_out_cubic,
     ease_standin_flight, frame_write_axes, frame_write_budget, frame_write_operations,

@@ -1,4 +1,5 @@
-use super::super::{KeyChord, KeyChordError, KeyModifiers};
+use super::super::{KeyChord, KeyChordError};
+use crate::KeyModifiers;
 
 #[test]
 fn parses_all_modifier_spellings_and_canonicalizes_order() {

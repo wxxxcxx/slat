@@ -12,7 +12,7 @@ pub(crate) fn host_with_scripted_store_standins_and_interaction(
     let diagnostics = scenario.diagnostics.clone();
     EngineHost::new(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,
@@ -69,7 +69,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -135,7 +135,7 @@ fn split_handle_drag_tracks_the_cursor_through_sub_threshold_and_merged_ticks() 
     placements.borrow_mut().clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -219,7 +219,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -258,7 +258,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -296,7 +296,7 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -336,7 +336,7 @@ fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -375,7 +375,7 @@ fn split_handle_drag_presents_no_resize_surface_at_any_point() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -421,7 +421,7 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: pointer,
     });
@@ -560,7 +560,7 @@ fn split_handle_drag_start_covers_real_windows_and_skips_resident_park() {
         .unwrap();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -637,7 +637,7 @@ fn split_handle_drag_ticks_only_write_stand_in_frames() {
         .clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -716,7 +716,7 @@ fn split_handle_release_unparks_fitting_windows_and_keeps_unfitting_resident() {
     recording.presentations.borrow_mut().clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -792,7 +792,7 @@ fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
     writer.writes().borrow_mut().clear();
     recording.events.borrow_mut().clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });
@@ -852,7 +852,7 @@ fn split_handle_drag_cancel_restores_layout_and_keeps_resident_standin() {
     recording.events.borrow_mut().clear();
     recording.modes.borrow_mut().clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_centre,
     });

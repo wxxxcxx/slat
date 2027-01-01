@@ -187,13 +187,13 @@ pub(super) fn stretch_pacing(delta: isize, duration_ms: u32) -> Vec<Duration> {
 #[cfg(test)]
 pub(super) fn dock_swipe_steps(
     delta: isize,
-    mode: slat_platform_api::legacy::SpaceSwitchAnimation,
+    mode: slat_core::SpaceSwitchAnimation,
     duration_ms: u32,
 ) -> Vec<DockSwipeStep> {
     if delta == 0 {
         return Vec::new();
     }
-    if mode == slat_platform_api::legacy::SpaceSwitchAnimation::Stretch && duration_ms > 0 {
+    if mode == slat_core::SpaceSwitchAnimation::Stretch && duration_ms > 0 {
         stretch_swipe_steps(delta, duration_ms)
     } else {
         instant_swipe_steps(delta)

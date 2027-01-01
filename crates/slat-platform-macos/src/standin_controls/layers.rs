@@ -12,8 +12,9 @@ use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGImage};
 use objc2_foundation::{NSArray, NSNumber};
 use objc2_quartz_core::{CAAutoresizingMask, CAGradientLayer, CALayer, CATransaction};
+use slat_core::PresentationColor;
 use slat_core::{Rect, Size};
-use slat_platform_api::legacy::{PresentationColor, StandInControl, StandInControlsPresentation};
+use slat_platform_api::legacy::{StandInControl, StandInControlsPresentation};
 
 /// One control's layers: the sheen gradient and its glyph.
 struct ButtonLayers {

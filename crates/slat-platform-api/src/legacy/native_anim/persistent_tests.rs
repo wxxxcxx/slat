@@ -44,7 +44,7 @@ fn command_pass_with(screen: Rect) -> crate::legacy::PassFacts {
         origin: crate::legacy::PassOrigin::Swap,
         space_visibility: crate::legacy::SpaceVisibility::Visible,
         screen_bounds: screen,
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
     }
 }
@@ -245,7 +245,7 @@ fn resident_proxy_hidden_space_pass_writes_instantly() {
         origin: crate::legacy::PassOrigin::Background,
         space_visibility: crate::legacy::SpaceVisibility::Hidden,
         screen_bounds: screen,
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
     };
     let decision = native.decide_for_pass(
@@ -264,7 +264,7 @@ fn resident_proxy_hidden_space_pass_writes_instantly() {
         origin: crate::legacy::PassOrigin::Background,
         space_visibility: crate::legacy::SpaceVisibility::Visible,
         screen_bounds: screen,
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
     };
     let drift = native.decide_for_pass(
@@ -311,7 +311,7 @@ fn resident_flight_retargets_from_background() {
         origin: crate::legacy::PassOrigin::Background,
         space_visibility: crate::legacy::SpaceVisibility::Hidden,
         screen_bounds: screen,
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         standin_fade_out_duration_ms: 500,
     };
     let decision = native.decide_for_pass(

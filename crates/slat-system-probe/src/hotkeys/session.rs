@@ -1,8 +1,7 @@
 use super::daemon::probe_daemon_only_hotkeys;
 use crate::*;
-use slat_platform_api::legacy::{
-    FocusCommand, FocusDirection, HotkeyCommand, SpaceStep, SpaceTarget,
-};
+use slat_core::HotkeyCommand;
+use slat_platform_api::legacy::{FocusCommand, FocusDirection, SpaceStep, SpaceTarget};
 
 static ALL_HOTKEYS_PROBE_ACTIVE: AtomicBool = AtomicBool::new(false);
 

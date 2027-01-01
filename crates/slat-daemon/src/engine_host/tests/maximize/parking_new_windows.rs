@@ -233,7 +233,7 @@ fn maximize_refuses_rather_than_falls_back_when_the_live_read_fails() {
         "an unreadable live read is not evidence of a managed focus"
     );
     assert!(
-        !host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::Maximize),
+        !host.hotkey_should_consume(slat_core::HotkeyAction::Maximize),
         "the press is never silently applied to a remembered window"
     );
 }

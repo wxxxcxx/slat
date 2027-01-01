@@ -128,8 +128,8 @@ pub(super) fn normalize_reconcile_space(
             match desktop.switch_space(
                 target,
                 &display.id,
-                slat_platform_api::legacy::SpaceSwitchAnimation::System,
-                slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+                slat_core::SpaceSwitchAnimation::System,
+                slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
                 None,
             ) {
                 SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}

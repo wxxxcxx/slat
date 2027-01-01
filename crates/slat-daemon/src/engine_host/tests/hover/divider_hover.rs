@@ -218,7 +218,7 @@ fn a_press_on_the_seam_paints_dragging_and_the_release_restores_hover() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -267,7 +267,7 @@ fn a_revealed_divider_returns_to_hover_after_a_press_and_release_on_the_same_pix
         slat_platform_api::legacy::SplitDividerState::Hover
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -320,7 +320,7 @@ fn a_press_on_a_covered_divider_pixel_arms_nothing() {
     // Underlay is below normal windows and the click belongs to the window
     // above (ADR-0038).
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
         point,
     });
@@ -451,7 +451,7 @@ fn a_release_outside_the_seam_drops_the_dragging_line_to_idle() {
         point,
     });
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });

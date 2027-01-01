@@ -59,7 +59,7 @@ pub(in crate::legacy::layout) fn park_at_for_effect(
     effect: LayoutEffect,
     face_size: Size,
     screen_bounds: Rect,
-    offscreen_corner: crate::legacy::OffscreenCorner,
+    offscreen_corner: slat_core::OffscreenCorner,
 ) -> Rect {
     match effect {
         LayoutEffect::SnapshotProxy { offscreen_rect, .. } => offscreen_rect,

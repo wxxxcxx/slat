@@ -2,7 +2,8 @@ use super::support::{fixture, run};
 use crate::legacy::layout::{
     LayoutMemory, WindowTileState, evaluate_window_state, rectangles_within_tolerance,
 };
-use crate::legacy::{ContainerTree, LayoutConfig, LogicalWindowId, Rect, WindowLimits};
+use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
+use slat_core::LayoutConfig;
 
 #[test]
 fn rectangle_tolerance_counts_the_exact_boundary_as_equal() {

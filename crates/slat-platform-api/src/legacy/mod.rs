@@ -2,7 +2,6 @@
 
 mod backdrop;
 mod chain;
-mod config;
 mod engine;
 mod floating;
 mod floating_geometry;
@@ -24,7 +23,6 @@ mod ids {
         WindowId(u32::try_from(logical.0).unwrap_or(u32::MAX))
     }
 }
-mod keybinding;
 mod known_spaces;
 mod layout;
 mod layout_presentation;
@@ -48,15 +46,6 @@ pub use chain::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
     spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
 };
-pub use config::{
-    BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
-    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
-    LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
-    SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
-    SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
-    STANDIN_FADE_OUT_DURATION_MAX_MS, SpaceSwitchAnimation, StandInControlsConfig,
-    TOAST_DEFAULT_DURATION_MS, ToastConfig, ToastPosition, ToastStrokeConfig,
-};
 pub use engine::{
     CloseWindowOutcome, ContainerSwapOutcome, ContainerSwapRejection, EngineCommand,
     EngineCommandResult, EngineFacts, FullscreenOutcome, MaximizeOutcome, PauseReason,
@@ -71,10 +60,6 @@ pub use floating_geometry::{
     SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
 };
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
-pub use keybinding::{
-    HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
-    KeyChordError, KeyModifiers,
-};
 pub use known_spaces::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
     KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutRatioAction,
@@ -114,13 +99,13 @@ pub use overlay::{
 };
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use presentation::{
-    BACKDROP_MAXIMIZED_BORDER_WIDTH, BackdropColor, FRAME_ANIMATION_DEFAULT_HZ,
-    FRAME_ANIMATION_GUARD_MARGIN, FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FrameAnimationSpec,
-    InteractionPresentationSpec, PresentationColor, REFRESH_RATE_SANITY_MAX_HZ,
-    SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY, SPLIT_DIVIDER_EXIT_DELAY,
-    SlotDragHandlePresentationSpec, SlotDragLiftSpec, SplitDividerPresentationSpec, ease_out_cubic,
-    frame_write_axes, frame_write_budget, frame_write_operations, interpolate_frame,
-    is_layout_animation_enabled, landing_write_axes, sane_refresh_rate_hz,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, FRAME_ANIMATION_DEFAULT_HZ, FRAME_ANIMATION_GUARD_MARGIN,
+    FRAME_RATE_MAX_HZ, FRAME_RATE_MIN_HZ, FrameAnimationSpec, InteractionPresentationSpec,
+    REFRESH_RATE_SANITY_MAX_HZ, SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY,
+    SPLIT_DIVIDER_EXIT_DELAY, SlotDragHandlePresentationSpec, SlotDragLiftSpec,
+    SplitDividerPresentationSpec, ease_out_cubic, frame_write_axes, frame_write_budget,
+    frame_write_operations, interpolate_frame, is_layout_animation_enabled, landing_write_axes,
+    sane_refresh_rate_hz,
 };
 pub use restore::{
     ParallelRestoreService, RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE,

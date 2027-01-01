@@ -534,7 +534,7 @@ fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
     let start = scripted_first_handle_point(&host);
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });

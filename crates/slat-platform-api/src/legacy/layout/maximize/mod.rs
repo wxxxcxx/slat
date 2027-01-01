@@ -21,9 +21,10 @@ use super::transitions::{
     FrameTransition, cover_transition, park_at_for_effect, report_park_refused, write_park,
 };
 use crate::legacy::{
-    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
-    WindowWriting, ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LogicalWindowId, Rect, StandInPresenter, WindowReading, WindowWriting,
+    ids::legacy_logical_to_surface,
 };
+use slat_core::LayoutConfig;
 use std::collections::BTreeMap;
 
 pub use exit_placements::{MaximizeExitPlacement, apply_maximize_exit_placements};

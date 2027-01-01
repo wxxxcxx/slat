@@ -6,10 +6,10 @@ use slat_platform_api::legacy::LogicalWindowId;
 /// A binding for the override slot, standing in for a tap callback press.
 pub(crate) fn switch_binding(
     target: slat_platform_api::legacy::SpaceTarget,
-) -> slat_platform_api::legacy::KeyBinding {
-    slat_platform_api::legacy::KeyBinding {
-        chord: slat_platform_api::legacy::KeyChord::parse("alt+2").unwrap(),
-        command: slat_platform_api::legacy::HotkeyCommand::SwitchSpace(target),
+) -> slat_core::KeyBinding {
+    slat_core::KeyBinding {
+        chord: slat_core::KeyChord::parse("alt+2").unwrap(),
+        command: slat_core::HotkeyCommand::SwitchSpace(target),
     }
 }
 

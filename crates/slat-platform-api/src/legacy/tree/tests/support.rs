@@ -1,5 +1,6 @@
 use super::super::{ContainerNode, ContainerTree, SplitOrientation};
-use crate::legacy::{FocusWrapping, LayoutConfig, LayoutPadding, LogicalWindowId, NodeId};
+use crate::legacy::{LogicalWindowId, NodeId};
+use slat_core::{FocusWrapping, LayoutConfig, LayoutPadding};
 
 pub(super) fn config(space_padding: f64, container_padding: f64) -> LayoutConfig {
     LayoutConfig {

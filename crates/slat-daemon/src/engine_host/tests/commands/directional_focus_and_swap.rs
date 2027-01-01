@@ -59,8 +59,7 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
         .unwrap();
     assert_eq!(
         moved_frame.origin.x,
-        floating_frame.origin.x
-            - slat_platform_api::legacy::LayoutConfig::default().floating_move_step
+        floating_frame.origin.x - slat_core::LayoutConfig::default().floating_move_step
     );
 
     assert!(matches!(

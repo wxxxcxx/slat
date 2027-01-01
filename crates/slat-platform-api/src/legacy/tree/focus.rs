@@ -1,6 +1,7 @@
 use super::node::{ContainerNode, SplitOrientation};
 use super::state::ContainerTree;
-use crate::legacy::{FocusDirection, FocusWrapping, NodeId};
+use crate::legacy::{FocusDirection, NodeId};
+use slat_core::FocusWrapping;
 use std::collections::HashSet;
 
 impl ContainerTree {

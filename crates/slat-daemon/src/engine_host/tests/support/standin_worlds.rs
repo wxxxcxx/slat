@@ -32,7 +32,7 @@ pub(crate) fn host_with_standin_space_probe(
         .with_diagnostics(standin_diagnostics.clone());
     let host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,

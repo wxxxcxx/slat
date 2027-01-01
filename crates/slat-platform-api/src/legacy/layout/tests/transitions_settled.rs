@@ -5,9 +5,9 @@ use crate::legacy::layout::{
     calculate_offscreen_rect, preview_settled_layout,
 };
 use crate::legacy::{
-    ContainerNode, InstantPresentation, LogicalWindowId, OffscreenCorner, Rect, Size, WindowLimits,
-    frame_is_visible,
+    ContainerNode, InstantPresentation, LogicalWindowId, Rect, Size, WindowLimits, frame_is_visible,
 };
+use slat_core::OffscreenCorner;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 

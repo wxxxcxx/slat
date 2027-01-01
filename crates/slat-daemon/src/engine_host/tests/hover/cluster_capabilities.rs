@@ -285,7 +285,7 @@ fn a_click_on_a_hidden_cluster_focuses_the_real_window() {
     host.refresh_standin_control_capabilities();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::default(),
+        modifiers: slat_core::KeyModifiers::default(),
         origin: PointerOrigin::Local,
         point: close_control_center(),
     });

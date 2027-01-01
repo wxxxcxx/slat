@@ -39,7 +39,7 @@ fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display(
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: start,
     });
@@ -91,7 +91,7 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: center,
     });
@@ -151,7 +151,7 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
             handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
         );
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+            modifiers: slat_core::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: handle_center,
         });
@@ -221,7 +221,7 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -303,7 +303,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -413,7 +413,7 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
         );
         host.on_pointer_event(PointerEvent::MouseDown {
-            modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+            modifiers: slat_core::KeyModifiers::empty(),
             origin: PointerOrigin::Local,
             point: handle_center,
         });

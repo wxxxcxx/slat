@@ -1,9 +1,10 @@
 use super::support::{
     assert_request, directional_hotkey_params, layout_insert_params, make_request, params,
 };
+use slat_core::HotkeyCommand;
 use slat_platform_api::legacy::{
-    DestroySpaceTarget, DisplayId, DisplayTarget, FocusCommand, FocusDirection, HotkeyCommand,
-    MoveSpaceTarget, SpaceId, SpaceStep, SpaceTarget,
+    DestroySpaceTarget, DisplayId, DisplayTarget, FocusCommand, FocusDirection, MoveSpaceTarget,
+    SpaceId, SpaceStep, SpaceTarget,
 };
 
 #[test]
@@ -64,15 +65,15 @@ fn typed_simple_commands_route_to_the_existing_rpc_vocabulary() {
         (HotkeyCommand::InsertFirst, slat_ipc::RPCMethod::Layout),
         (HotkeyCommand::InsertLast, slat_ipc::RPCMethod::Layout),
         (
-            HotkeyCommand::LayoutRatio(slat_platform_api::legacy::LayoutRatioAction::Cycle),
+            HotkeyCommand::LayoutRatio(slat_core::LayoutRatioAction::Cycle),
             slat_ipc::RPCMethod::Layout,
         ),
         (
-            HotkeyCommand::LayoutRatio(slat_platform_api::legacy::LayoutRatioAction::Grow),
+            HotkeyCommand::LayoutRatio(slat_core::LayoutRatioAction::Grow),
             slat_ipc::RPCMethod::Layout,
         ),
         (
-            HotkeyCommand::LayoutRatio(slat_platform_api::legacy::LayoutRatioAction::Shrink),
+            HotkeyCommand::LayoutRatio(slat_core::LayoutRatioAction::Shrink),
             slat_ipc::RPCMethod::Layout,
         ),
     ] {
@@ -102,18 +103,9 @@ fn typed_simple_commands_route_to_the_existing_rpc_vocabulary() {
 #[test]
 fn ratio_actions_route_to_their_layout_operations() {
     for (action, operation) in [
-        (
-            slat_platform_api::legacy::LayoutRatioAction::Cycle,
-            "ratioCycle",
-        ),
-        (
-            slat_platform_api::legacy::LayoutRatioAction::Grow,
-            "ratioGrow",
-        ),
-        (
-            slat_platform_api::legacy::LayoutRatioAction::Shrink,
-            "ratioShrink",
-        ),
+        (slat_core::LayoutRatioAction::Cycle, "ratioCycle"),
+        (slat_core::LayoutRatioAction::Grow, "ratioGrow"),
+        (slat_core::LayoutRatioAction::Shrink, "ratioShrink"),
     ] {
         assert_request(
             HotkeyCommand::LayoutRatio(action),

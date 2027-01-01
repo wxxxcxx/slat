@@ -31,9 +31,9 @@ pub fn container_under_point(
 mod tests {
     use super::{FocusCommand, FocusOwner, container_under_point, needs_placement};
     use crate::legacy::{
-        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, NodeId, Point,
-        Rect, SplitOrientation,
+        ContainerNode, ContainerTree, LogicalWindowId, NodeId, Point, Rect, SplitOrientation,
     };
+    use slat_core::{LayoutConfig, LayoutPadding};
 
     fn tree() -> (ContainerTree, NodeId, NodeId, NodeId) {
         let leaf_a = ContainerNode::leaf(NodeId(1), LogicalWindowId(1));

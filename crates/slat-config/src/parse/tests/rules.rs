@@ -1,6 +1,6 @@
 use super::super::{ConfigFormat, load_document, load_from_source};
 use super::support::{PARITY_TOML, parse, slot};
-use slat_platform_api::legacy::RuleSet;
+use slat_core::RuleSet;
 
 #[test]
 fn window_rules_accept_an_empty_list_and_default_their_switches() {
@@ -44,18 +44,12 @@ fn window_rules_parse_in_order_with_compiled_regexes_and_names() {
             .matches
             .title_regex
             .as_ref()
-            .map(slat_platform_api::legacy::TitlePattern::as_str),
+            .map(slat_core::TitlePattern::as_str),
         Some(" - Finder$")
     );
-    assert_eq!(
-        rules[0].action,
-        slat_platform_api::legacy::RuleAction::Floating
-    );
+    assert_eq!(rules[0].action, slat_core::RuleAction::Floating);
     assert_eq!(rules[1].name, None);
-    assert_eq!(
-        rules[1].action,
-        slat_platform_api::legacy::RuleAction::Ignore
-    );
+    assert_eq!(rules[1].action, slat_core::RuleAction::Ignore);
 }
 
 #[test]
@@ -79,40 +73,36 @@ rules = [
     assert_eq!(rules.len(), 5);
     assert_eq!(
         rules[0].action,
-        slat_platform_api::legacy::RuleAction::Space {
-            target: slat_platform_api::legacy::RuleSpaceTarget::Id(
-                slat_platform_api::legacy::SpaceId(3987)
-            ),
+        slat_core::RuleAction::Space {
+            target: slat_core::RuleSpaceTarget::Id(slat_core::SpaceId(3987)),
             follow: false,
             floating: false,
         }
     );
     assert_eq!(
         rules[1].action,
-        slat_platform_api::legacy::RuleAction::Space {
-            target: slat_platform_api::legacy::RuleSpaceTarget::Index(2),
+        slat_core::RuleAction::Space {
+            target: slat_core::RuleSpaceTarget::Index(2),
             follow: true,
             floating: false,
         }
     );
     assert_eq!(
         rules[2].action,
-        slat_platform_api::legacy::RuleAction::Slot { index: slot(1) }
+        slat_core::RuleAction::Slot { index: slot(1) }
     );
     assert_eq!(
         rules[3].action,
-        slat_platform_api::legacy::RuleAction::SpaceAtSlot {
-            target: slat_platform_api::legacy::RuleSpaceTarget::Index(2),
+        slat_core::RuleAction::SpaceAtSlot {
+            target: slat_core::RuleSpaceTarget::Index(2),
             slot: slot(1),
             follow: false,
         }
     );
     assert_eq!(
         rules[4].action,
-        slat_platform_api::legacy::RuleAction::Space {
-            target: slat_platform_api::legacy::RuleSpaceTarget::Id(
-                slat_platform_api::legacy::SpaceId(7)
-            ),
+        slat_core::RuleAction::Space {
+            target: slat_core::RuleSpaceTarget::Id(slat_core::SpaceId(7)),
             follow: false,
             floating: true,
         }
@@ -126,10 +116,8 @@ rules = [
         .unwrap();
     assert_eq!(
         document.rule_set.rules[0].action,
-        slat_platform_api::legacy::RuleAction::SpaceAtSlot {
-            target: slat_platform_api::legacy::RuleSpaceTarget::Id(
-                slat_platform_api::legacy::SpaceId(3987)
-            ),
+        slat_core::RuleAction::SpaceAtSlot {
+            target: slat_core::RuleSpaceTarget::Id(slat_core::SpaceId(3987)),
             slot: slot(2),
             follow: false,
         }

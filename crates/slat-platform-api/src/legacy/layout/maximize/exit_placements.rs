@@ -13,9 +13,9 @@ use super::super::transitions::{
     snapshot_target_for, write_park,
 };
 use crate::legacy::{
-    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInPresenter,
-    WindowWriting,
+    DiagnosticsReporting, LogicalWindowId, Rect, SnapshotTarget, StandInPresenter, WindowWriting,
 };
+use slat_core::LayoutConfig;
 
 /// One window's restored presentation for a Maximize exit.
 ///

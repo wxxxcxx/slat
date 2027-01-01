@@ -1,6 +1,7 @@
 use super::super::ContainerTree;
 use super::support::config;
-use crate::legacy::{LayoutConfig, LayoutPadding, LogicalWindowId, Rect};
+use crate::legacy::{LogicalWindowId, Rect};
+use slat_core::{LayoutConfig, LayoutPadding};
 
 #[test]
 fn single_window_dwindle_occupies_the_padded_screen() {

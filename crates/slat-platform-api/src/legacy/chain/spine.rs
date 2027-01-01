@@ -1,5 +1,6 @@
 use super::{SlotProfile, WindowChain};
-use crate::legacy::{ContainerNode, ContainerTree, LayoutConfig, NodeId, SplitOrientation};
+use crate::legacy::{ContainerNode, ContainerTree, NodeId, SplitOrientation};
+use slat_core::LayoutConfig;
 
 const SPINE_SPLIT_ID_BASE: u64 = 1_u64 << 48;
 

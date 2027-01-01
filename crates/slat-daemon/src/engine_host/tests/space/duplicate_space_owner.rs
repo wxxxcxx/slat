@@ -136,7 +136,7 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
 
     let handle = expected.first().expect("two windows expose a split handle");
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: Point::new(
             handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,

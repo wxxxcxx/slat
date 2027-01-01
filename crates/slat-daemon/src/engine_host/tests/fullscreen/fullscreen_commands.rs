@@ -284,7 +284,7 @@ fn a_stale_live_fact_resolves_fullscreen_state_from_control_state() {
 
 #[test]
 fn fullscreen_hotkeys_are_consumed_for_any_live_focus() {
-    use slat_platform_api::legacy::HotkeyAction;
+    use slat_core::HotkeyAction;
     let actions = [
         HotkeyAction::EnterFullscreen,
         HotkeyAction::ExitFullscreen,

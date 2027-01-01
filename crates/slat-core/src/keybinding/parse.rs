@@ -1,6 +1,6 @@
 use super::action::HotkeyAction;
 use super::command::{HotkeyCommand, HotkeyCommandError};
-use crate::legacy::{
+use crate::{
     DestroySpaceTarget, DisplayId, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction,
     MoveSpaceTarget, SpaceId, SpaceStep, SpaceTarget,
 };

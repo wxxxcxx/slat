@@ -9,10 +9,9 @@
 //! `Instant` in, this module only answers "which frame, at which rate, with
 //! how many writes".
 
-use crate::legacy::{
-    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LayoutConfig, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE,
-    WriteAxes,
-};
+use crate::legacy::{ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, WriteAxes};
+
+use slat_core::{LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LayoutConfig};
 use std::time::Duration;
 
 /// Slowest allowed frame rate: 30 Hz is the floor where motion still reads as

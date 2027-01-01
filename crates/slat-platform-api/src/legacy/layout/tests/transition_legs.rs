@@ -9,7 +9,8 @@ use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowStatus, apply_settled_preview_with_transitions,
     calculate_offscreen_rect,
 };
-use crate::legacy::{InstantPresentation, LogicalWindowId, OffscreenCorner, Rect, WindowLimits};
+use crate::legacy::{InstantPresentation, LogicalWindowId, Rect, WindowLimits};
+use slat_core::OffscreenCorner;
 use std::collections::BTreeMap;
 
 /// A park write is instant at the shared landing sink.
@@ -106,7 +107,7 @@ fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
     let park_at = crate::legacy::layout::calculate_offscreen_rect(
         target.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     assert_eq!(
         fixture.state.borrow().writes,
