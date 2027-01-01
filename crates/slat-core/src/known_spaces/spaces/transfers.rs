@@ -2,10 +2,10 @@ use super::super::types::{
     ActiveSpaceOutcome, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
 };
 use super::KnownSpaces;
-use crate::legacy::{ContainerId, FocusOwner, LogicalWindowId, Rect, SpaceId};
+use crate::{ContainerId, FocusOwner, LayoutRecord, LogicalWindowId, Rect, SpaceId};
 use std::collections::BTreeSet;
 
-impl KnownSpaces {
+impl<E: LayoutRecord, F: Clone> KnownSpaces<E, F> {
     pub fn remove_window(&mut self, window_id: LogicalWindowId) -> ActiveSpaceOutcome {
         let Some(state) = self.current_state_mut() else {
             return ActiveSpaceOutcome::NoActiveSpace;

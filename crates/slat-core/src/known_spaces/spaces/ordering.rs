@@ -1,13 +1,13 @@
-use super::super::types::{ChainEdge, WindowInsertError};
+use super::super::types::{ContainerSwapOutcome, ContainerSwapRejection, WindowInsertError};
 use super::KnownSpaces;
 use super::focus_and_rules::directional_chain_neighbour;
-use crate::legacy::{
-    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusDirection, FocusOwner,
-    LogicalWindowId, NodeId, WindowChain, spine_leaf_id,
+use crate::{
+    ChainEdge, ContainerId, FocusDirection, FocusOwner, LayoutRecord, LogicalWindowId, NodeId,
+    WindowChain, spine_leaf_id,
 };
 use std::collections::BTreeSet;
 
-impl KnownSpaces {
+impl<E: LayoutRecord, F> KnownSpaces<E, F> {
     pub fn swap_windows(&mut self, first: LogicalWindowId, second: LogicalWindowId) -> bool {
         let Some(state) = self.current_state_mut() else {
             return false;

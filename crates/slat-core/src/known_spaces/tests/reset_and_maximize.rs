@@ -1,7 +1,5 @@
 use super::support::{live, state};
-use crate::legacy::{
-    FocusOwner, LogicalWindowId, MaximizeLayer, Rect, SlotProfileEditOutcome, SpaceId,
-};
+use crate::{FocusOwner, LogicalWindowId, MaximizeLayer, Rect, SlotProfileEditOutcome, SpaceId};
 
 #[test]
 fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
@@ -12,13 +10,13 @@ fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
         Rect::default(),
         focus,
     );
-    let one = crate::legacy::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+    let one = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), one.clone());
 
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));
     spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default(), focus);
-    let two = crate::legacy::SlotProfile::from_ratios(vec![0.7]).unwrap();
+    let two = crate::SlotProfile::from_ratios(vec![0.7]).unwrap();
     spaces.set_slot_profile(SpaceId(2), two.clone());
     spaces.switch_space(SpaceId(1));
 
@@ -28,10 +26,7 @@ fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
     );
     assert_eq!(
         spaces.current_view().unwrap().slot_profile().ratios(),
-        &[
-            crate::legacy::DEFAULT_SLOT_RATIO,
-            crate::legacy::DEFAULT_SLOT_RATIO
-        ]
+        &[crate::DEFAULT_SLOT_RATIO, crate::DEFAULT_SLOT_RATIO]
     );
     assert_eq!(
         spaces.undo_current_slot_profile_reset(),
@@ -60,7 +55,7 @@ fn reset_defaults_every_stored_slot_without_shrinking_the_profile() {
     );
     spaces.set_slot_profile(
         SpaceId(1),
-        crate::legacy::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
+        crate::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
     );
 
     assert_eq!(
@@ -69,7 +64,7 @@ fn reset_defaults_every_stored_slot_without_shrinking_the_profile() {
     );
     assert_eq!(
         spaces.current_view().unwrap().slot_profile().ratios(),
-        &[crate::legacy::DEFAULT_SLOT_RATIO; 3]
+        &[crate::DEFAULT_SLOT_RATIO; 3]
     );
     spaces.undo_current_slot_profile_reset();
     assert_eq!(
@@ -87,7 +82,7 @@ fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
         Rect::default(),
         focus,
     );
-    let original = crate::legacy::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+    let original = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), original.clone());
 
     assert_eq!(
@@ -131,10 +126,10 @@ fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
         SlotProfileEditOutcome::Applied
     );
     spaces.adjust_ratio(
-        crate::legacy::spine_split_id(0),
+        crate::spine_split_id(0),
         0,
         0.1,
-        crate::legacy::Size::default(),
+        crate::Size::default(),
         Rect::new(0.0, 0.0, 1000.0, 800.0),
     );
     assert_eq!(
@@ -184,15 +179,15 @@ fn handle_edits_preserve_profile_entries_beyond_the_current_chain() {
     );
     spaces.set_slot_profile(
         SpaceId(1),
-        crate::legacy::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
+        crate::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
     );
     spaces.remove_window(LogicalWindowId(3));
 
     spaces.adjust_ratio(
-        crate::legacy::spine_split_id(0),
+        crate::spine_split_id(0),
         0,
         0.1,
-        crate::legacy::Size::default(),
+        crate::Size::default(),
         Rect::new(0.0, 0.0, 1000.0, 800.0),
     );
 
@@ -213,30 +208,30 @@ fn window_minimums_never_become_the_next_handle_drag_baseline() {
     );
     spaces.set_slot_profile(
         SpaceId(1),
-        crate::legacy::SlotProfile::from_ratios(vec![0.6, 0.5]).unwrap(),
+        crate::SlotProfile::from_ratios(vec![0.6, 0.5]).unwrap(),
     );
 
     spaces.adjust_ratio(
-        crate::legacy::spine_split_id(0),
+        crate::spine_split_id(0),
         0,
         -0.5,
-        crate::legacy::Size::new(900.0, 700.0),
+        crate::Size::new(900.0, 700.0),
         Rect::new(0.0, 0.0, 1000.0, 800.0),
     );
     assert!((spaces.current_view().unwrap().slot_profile().ratio(0) - 0.1).abs() < 1e-12);
 
     spaces.adjust_ratio(
-        crate::legacy::spine_split_id(0),
+        crate::spine_split_id(0),
         0,
         0.1,
-        crate::legacy::Size::new(900.0, 700.0),
+        crate::Size::new(900.0, 700.0),
         Rect::new(0.0, 0.0, 1000.0, 800.0),
     );
     assert!((spaces.current_view().unwrap().slot_profile().ratio(0) - 0.2).abs() < 1e-12);
 }
 
 #[test]
-fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
+fn maximize_preserves_durable_layout_truth_and_records_visible_return_states() {
     let mut spaces = state(SpaceId(1));
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(
@@ -251,18 +246,18 @@ fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
     let floating_before = spaces.current_view().unwrap().floating_layer().clone();
 
     let target_return_frame = Rect::new(10.0, 20.0, 300.0, 200.0);
-    let parked = std::collections::BTreeMap::from([(
+    let hidden = std::collections::BTreeMap::from([(
         LogicalWindowId(2),
         Rect::new(40.0, 50.0, 400.0, 300.0),
     )]);
     let state = spaces
-        .start_maximize(LogicalWindowId(4), target_return_frame, parked.clone())
+        .start_maximize(LogicalWindowId(4), target_return_frame, hidden.clone())
         .unwrap();
 
     assert_eq!(state.target, LogicalWindowId(4));
     assert_eq!(state.layer, MaximizeLayer::Floating);
     assert_eq!(state.target_return_frame, target_return_frame);
-    assert_eq!(state.parked_return_frames, parked);
+    assert_eq!(state.hidden_return_frames, hidden);
     assert!(spaces.is_maximizing());
     assert_eq!(spaces.maximize_target(), Some(LogicalWindowId(4)));
     assert_eq!(
@@ -279,7 +274,7 @@ fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
     assert_eq!(exit.target, LogicalWindowId(4));
     assert_eq!(exit.layer, MaximizeLayer::Floating);
     assert_eq!(exit.target_return_frame, target_return_frame);
-    assert_eq!(exit.parked_return_frames, parked);
+    assert_eq!(exit.hidden_return_frames, hidden);
     assert!(!spaces.is_maximizing());
 }
 
@@ -288,7 +283,7 @@ fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space(
     let mut spaces = state(SpaceId(1));
     let focus = FocusOwner::None;
     spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default(), focus);
-    let parked = std::collections::BTreeMap::from([(
+    let hidden = std::collections::BTreeMap::from([(
         LogicalWindowId(2),
         Rect::new(40.0, 50.0, 400.0, 300.0),
     )]);
@@ -296,7 +291,7 @@ fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space(
         .start_maximize(
             LogicalWindowId(1),
             Rect::new(10.0, 20.0, 300.0, 200.0),
-            parked.clone(),
+            hidden.clone(),
         )
         .unwrap();
 
@@ -310,7 +305,7 @@ fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space(
 
     let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
     assert_eq!(exit.target, LogicalWindowId(1));
-    assert_eq!(exit.parked_return_frames, parked);
+    assert_eq!(exit.hidden_return_frames, hidden);
     assert!(spaces.maximize_for_space(SpaceId(1)).is_none());
     assert_eq!(spaces.current_space(), Some(SpaceId(2)));
 }

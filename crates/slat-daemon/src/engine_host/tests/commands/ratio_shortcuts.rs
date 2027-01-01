@@ -37,7 +37,7 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
             ratio: 0.2,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
 
@@ -47,7 +47,7 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
             slat_platform_api::legacy::LayoutRatioAction::Cycle
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     assert!(
@@ -77,7 +77,7 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
             slat_platform_api::legacy::LayoutRatioAction::Grow
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let inverted = store.load().profiles[&SpaceId(1)].ratio(1);
@@ -110,7 +110,7 @@ fn a_ratio_shortcut_without_a_neighbour_is_a_diagnosed_no_op() {
             slat_platform_api::legacy::LayoutRatioAction::Cycle
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoRatioNeighbour,
+            outcome: slat_core::SlotProfileEditOutcome::NoRatioNeighbour,
         }
     );
     assert_eq!(writer.writes().borrow().len(), writes_before);
@@ -152,7 +152,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
             ratio: 0.25,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let constrained_frame = writer.writes().borrow()[writes_before..]

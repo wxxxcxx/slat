@@ -1,8 +1,9 @@
 use super::{
     DirectionalHotkeyOutcome, EngineHost, EngineHostDependencies, EngineUiPorts,
-    GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE, NativePress,
+    GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE, KnownSpaces, NativePress,
     WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
+pub(crate) type KnownSpaceView<'a> = slat_core::KnownSpaceView<'a, LayoutEffect, WindowLimits>;
 use crate::standin_host::{
     ParkingSuppressionOwner, SnapshotRuntime, StandInHost, StandInHostPorts,
 };
@@ -11,6 +12,7 @@ use slat_core::{
     frame_is_visible, is_offscreen,
 };
 use slat_engine::{ManualReconcileOutcome, ReconcileGate};
+use slat_platform_api::legacy::KnownSpacesExt;
 use slat_platform_api::legacy::LayoutMemoryExt;
 use slat_platform_api::legacy::SystemEvent;
 use slat_platform_api::legacy::{
@@ -18,16 +20,16 @@ use slat_platform_api::legacy::{
     ContainerSwapRejection, CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget,
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
     DisplayInfo, EngineCommand, EngineCommandResult, FocusCommand, FocusDirection, FocusOwner,
-    InteractionPresenting, KnownSpaceView, KnownSpaces, LayoutEffect, LiveWindow, MoveSpaceOutcome,
-    MoveSpaceTarget, PassFacts, PassOrigin, PauseReason, Point, PointerCursor, PointerEvent,
-    PointerOrigin, PointerReading, PointerWriting, PresentationBegin, PresentationDecision,
-    ProcessId, Reach, ReadError, Rect, Rect as DomainRect, RuleAction, RuleApplication,
-    RuleDecision, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, SlotDragStateExt, SnapshotTarget,
-    SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
-    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
-    StandInControl, StandInControlCapabilities, StandInControlState, StandInControlsPresentation,
-    StandInPresenter, TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    InteractionPresenting, LayoutEffect, LiveWindow, MoveSpaceOutcome, MoveSpaceTarget, PassFacts,
+    PassOrigin, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading,
+    PointerWriting, PresentationBegin, PresentationDecision, ProcessId, Reach, ReadError, Rect,
+    Rect as DomainRect, RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet,
+    RuleSpaceTarget, SlotDragStateExt, SnapshotTarget, SpaceId, SpaceInfo,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation,
+    StageManagerObservation, StageManagerObserving, StandIn, StandInContent, StandInControl,
+    StandInControlCapabilities, StandInControlState, StandInControlsPresentation, StandInPresenter,
+    TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
     WindowRule, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
     WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };

@@ -1,7 +1,8 @@
 use crate::legacy::{
-    FocusCommand, FocusDirection, FocusOwner, LayoutRatioAction, LogicalWindowId,
-    SlotProfileEditOutcome, WindowClass, WindowInsertError,
+    ContainerSwapOutcome, FocusCommand, FocusDirection, FocusOwner, LayoutRatioAction,
+    LogicalWindowId, WindowClass,
 };
+use slat_core::{SlotProfileEditOutcome, WindowInsertError};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EngineCommand {
@@ -48,42 +49,6 @@ impl PauseReason {
             Self::StageManager => "stageManager",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContainerSwapRejection {
-    Busy,
-    NoFocusedContainer,
-    NoNeighbour,
-    SameContainer,
-    NotFound,
-    OverlappingSubtrees,
-    CrossTree,
-    UnsupportedContainer,
-}
-
-impl ContainerSwapRejection {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Busy => "busy",
-            Self::NoFocusedContainer => "noFocusedContainer",
-            Self::NoNeighbour => "noNeighbour",
-            Self::SameContainer => "sameContainer",
-            Self::NotFound => "notFound",
-            Self::OverlappingSubtrees => "overlappingSubtrees",
-            Self::CrossTree => "unsupportedCrossTree",
-            Self::UnsupportedContainer => "unsupportedContainer",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContainerSwapOutcome {
-    Swapped {
-        container_a: crate::legacy::NodeId,
-        container_b: crate::legacy::NodeId,
-    },
-    Rejected(ContainerSwapRejection),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

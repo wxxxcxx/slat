@@ -1,12 +1,12 @@
-use super::super::types::{LayoutRatioAction, SlotProfileEditOutcome};
+use super::super::types::SlotProfileEditOutcome;
 use super::KnownSpaces;
-use crate::legacy::{
-    FocusOwner, LogicalWindowId, NodeId, Rect, Size, SlotProfile, SplitOrientation, WindowChain,
+use crate::{
+    FocusOwner, LayoutRatioAction, LayoutRecord, LogicalWindowId, NodeId, RATIO_SHARE_MAX,
+    RATIO_SHARE_MIN, Rect, Size, SlotProfile, SplitOrientation, WindowChain,
     spine_slot_for_split_id, spine_split_orientation,
 };
-use slat_core::{RATIO_SHARE_MAX, RATIO_SHARE_MIN};
 
-impl KnownSpaces {
+impl<E: LayoutRecord, F> KnownSpaces<E, F> {
     pub fn set_current_slot_ratio(&mut self, slot: usize, ratio: f64) -> SlotProfileEditOutcome {
         if !SlotProfile::is_valid_ratio(ratio) {
             return SlotProfileEditOutcome::InvalidRatio;

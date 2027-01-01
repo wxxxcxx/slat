@@ -55,7 +55,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
     assert_eq!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let visible = host.target_display().unwrap().visible_frame;
@@ -90,7 +90,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoResetSnapshot,
+            outcome: slat_core::SlotProfileEditOutcome::NoResetSnapshot,
         },
         "a successful handle drag invalidates the reset snapshot"
     );
@@ -202,7 +202,7 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
             ratio: 0.999,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let sentinel = br#"{ "spaces": { "1": [0.999] } }"#;

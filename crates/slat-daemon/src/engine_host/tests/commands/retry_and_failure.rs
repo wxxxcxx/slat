@@ -24,7 +24,7 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
             ratio: 0.4,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     ));
     assert!(

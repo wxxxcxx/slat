@@ -1,5 +1,6 @@
 //! `EngineHost` integration for the engine-owned write settlement confirmer
 //! and desired-state ledger.
+use slat_platform_api::legacy::KnownSpacesExt;
 
 use crate::engine_host::{EngineDesktop, EngineHost};
 use slat_core::{Rect, WindowId};

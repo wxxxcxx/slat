@@ -6,13 +6,12 @@ use super::super::containment::evaluate_layout_effect;
 use super::super::effect::LayoutEffect;
 use super::super::reconcile::LayoutMemory;
 use super::exit_placements::MaximizeExitPlacement;
-use crate::legacy::{
-    ContainerTree, LogicalWindowId, MaximizeExit, MaximizeLayer, Rect, WindowLimits,
-};
+use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
+use slat_core::{MaximizeExit, MaximizeLayer};
 
 /// Engine truth inputs for [`plan_maximize_exit_placements`].
 pub struct MaximizeExitPlanInput<'a> {
-    pub exit: &'a MaximizeExit,
+    pub exit: &'a MaximizeExit<LayoutEffect>,
     pub screen_bounds: Rect,
     pub tree: Option<&'a ContainerTree>,
     pub memory: Option<&'a LayoutMemory>,
@@ -109,8 +108,8 @@ pub fn plan_maximize_exit_placements(
         if *window_id == exit.target {
             continue;
         }
-        let recorded = exit.parked_return_states.get(window_id).copied();
-        let state = if let Some(frame) = exit.parked_return_frames.get(window_id) {
+        let recorded = exit.hidden_return_states.get(window_id).copied();
+        let state = if let Some(frame) = exit.hidden_return_frames.get(window_id) {
             resolve_tiled(*window_id, recorded, *frame)
         } else {
             match tiled_state(*window_id) {
@@ -123,14 +122,14 @@ pub fn plan_maximize_exit_placements(
             state,
         });
     }
-    for (window_id, frame) in &exit.parked_return_frames {
+    for (window_id, frame) in &exit.hidden_return_frames {
         if *window_id == exit.target || chain_ids.contains(window_id) {
             continue;
         }
         if skip_passed_through(*window_id) {
             continue;
         }
-        let recorded = exit.parked_return_states.get(window_id).copied();
+        let recorded = exit.hidden_return_states.get(window_id).copied();
         let state = if is_floating(*window_id) {
             // A Floating Layer window never runs the tiled pass, so the only
             // state Layout Memory can hold for it is the Maximize write

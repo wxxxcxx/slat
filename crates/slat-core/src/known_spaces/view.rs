@@ -1,22 +1,22 @@
 use super::state::KnownSpaceState;
 use super::types::MaximizeState;
-use crate::legacy::layout::LayoutMemory;
-use crate::legacy::{ContainerTree, FocusOwner, LogicalWindowId, SlotProfile, WindowChain};
-use slat_core::CoreFloatingLayer;
-use slat_core::LayoutConfig;
+use crate::{
+    ContainerTree, CoreFloatingLayer, FocusOwner, LayoutConfig, LayoutMemory, LayoutRecord,
+    LogicalWindowId, Rect, SlotProfile, WindowChain,
+};
 use std::collections::BTreeSet;
 
 /// Read-only view of one Known Space. `tree()` is always a newly built Spine
 /// Tree projection; callers cannot mutate it to change layout truth.
 #[derive(Debug, Clone, Copy)]
-pub struct KnownSpaceView<'a> {
-    state: &'a KnownSpaceState,
+pub struct KnownSpaceView<'a, E: LayoutRecord = Rect, F = ()> {
+    state: &'a KnownSpaceState<E, F>,
     config: &'a LayoutConfig,
 }
 
-impl<'a> KnownSpaceView<'a> {
-    pub(in crate::legacy::known_spaces) fn new(
-        state: &'a KnownSpaceState,
+impl<'a, E: LayoutRecord, F> KnownSpaceView<'a, E, F> {
+    pub(in crate::known_spaces) fn new(
+        state: &'a KnownSpaceState<E, F>,
         config: &'a LayoutConfig,
     ) -> Self {
         Self { state, config }
@@ -63,11 +63,11 @@ impl<'a> KnownSpaceView<'a> {
         }
     }
 
-    pub fn layout_memory(&self) -> &'a LayoutMemory {
+    pub fn layout_memory(&self) -> &'a LayoutMemory<E, F> {
         &self.state.layout_memory
     }
 
-    pub fn maximize(&self) -> Option<&'a MaximizeState> {
+    pub fn maximize(&self) -> Option<&'a MaximizeState<E>> {
         self.state.maximize.as_ref()
     }
 

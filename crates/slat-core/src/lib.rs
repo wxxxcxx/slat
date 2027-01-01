@@ -19,6 +19,7 @@ mod geometry;
 mod ids;
 mod key_modifiers;
 mod keybinding;
+mod known_spaces;
 mod layout_memory;
 mod layout_params;
 mod navigation;
@@ -70,6 +71,14 @@ pub use key_modifiers::KeyModifiers;
 pub use keybinding::{
     HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
     KeyChordError,
+};
+pub use known_spaces::{
+    ActiveSpaceOutcome, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
+    ContainerSwapOutcome, ContainerSwapRejection, FocusOutcome, KnownSpaceState,
+    KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LiveWindowReconcileOutcome, MaximizeExit,
+    MaximizeLayer, MaximizeState, MonocleDecision, MonocleFocusFact, ReconcileWindow,
+    ReconcileWindowFacts, SlotProfileEditOutcome, SpaceCreationOutcome, WindowInsertError,
+    monocle_decision,
 };
 pub use layout_memory::{
     CLAMPED_RETRY_LIMIT, LayoutMemory, LayoutRecord, LayoutWindowFacts, MismatchProgress,

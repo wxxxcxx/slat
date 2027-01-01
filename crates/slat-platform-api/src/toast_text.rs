@@ -235,8 +235,8 @@ impl super::ToastText {
     }
 
     /// Warning toast for a ratio edit that could not execute.
-    pub fn ratio_edit_refused(outcome: crate::legacy::SlotProfileEditOutcome) -> Option<Self> {
-        use crate::legacy::SlotProfileEditOutcome::*;
+    pub fn ratio_edit_refused(outcome: slat_core::SlotProfileEditOutcome) -> Option<Self> {
+        use slat_core::SlotProfileEditOutcome::*;
         let message = match outcome {
             Applied => return None,
             NoFocusedTilingWindow => "Only tiled windows can resize ratio",
@@ -312,8 +312,8 @@ impl super::ToastText {
     }
 
     /// Warning toast for a window insert command that could not execute.
-    pub fn insert_refused(error: crate::legacy::WindowInsertError) -> Self {
-        use crate::legacy::WindowInsertError::*;
+    pub fn insert_refused(error: slat_core::WindowInsertError) -> Self {
+        use slat_core::WindowInsertError::*;
         let message = match error {
             NoFocusedWindow => "No focused window",
             Busy => "Layout busy, try again",

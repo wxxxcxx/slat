@@ -567,7 +567,7 @@ fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
             slat_platform_api::legacy::ChainEdge::First
         )),
         EngineCommandResult::Inserted {
-            outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
+            outcome: Err(slat_core::WindowInsertError::Busy),
         }
     );
     assert_eq!(
@@ -575,7 +575,7 @@ fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
             slat_platform_api::legacy::LayoutRatioAction::Cycle,
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
+            outcome: slat_core::SlotProfileEditOutcome::Busy,
         }
     );
     assert_eq!(

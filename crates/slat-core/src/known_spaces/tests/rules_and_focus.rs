@@ -1,5 +1,5 @@
 use super::support::{focus_command, live, state};
-use crate::legacy::{FocusCommand, FocusOwner, LogicalWindowId, Rect, SpaceId, WindowClass};
+use crate::{FocusCommand, FocusOwner, LogicalWindowId, Rect, SpaceId, WindowClass};
 
 #[test]
 fn rule_class_overrides_sit_in_front_of_the_classifier_until_the_user_toggles() {

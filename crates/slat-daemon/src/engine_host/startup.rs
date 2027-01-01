@@ -1,6 +1,7 @@
 use super::registry_ports;
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
 use slat_core::RescueOutcome;
+use slat_platform_api::legacy::KnownSpacesExt;
 use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError,
     RestoreService, WindowFilterOptions, WindowWriting,

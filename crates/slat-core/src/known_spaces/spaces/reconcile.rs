@@ -1,13 +1,14 @@
-use super::super::types::{ActiveSpaceOutcome, LiveWindowReconcileOutcome};
-use super::KnownSpaces;
-use crate::legacy::{
-    ContainerNode, FocusOwner, LiveWindow, LogicalWindowId, Rect, SlotProfile, SpaceId,
-    WindowChain, WindowChainEntry, WindowClass, WindowLimits, ids::legacy_surface_to_logical,
+use super::super::types::{
+    ActiveSpaceOutcome, LiveWindowReconcileOutcome, ReconcileWindow, ReconcileWindowFacts,
 };
-use slat_core::WindowClassificationFacts;
+use super::KnownSpaces;
+use crate::{
+    ContainerNode, FocusOwner, LayoutRecord, LogicalWindowId, Rect, SlotProfile, SpaceId,
+    WindowChain, WindowChainEntry, WindowClass, WindowClassificationFacts,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
-impl KnownSpaces {
+impl<E: LayoutRecord, F> KnownSpaces<E, F> {
     /// World-import seam retained for deterministic probes. It imports the
     /// leaf order into the Window Chain; no Container Tree is retained.
     pub fn set_tree_root(&mut self, root: Option<ContainerNode>) -> ActiveSpaceOutcome {
@@ -117,9 +118,9 @@ impl KnownSpaces {
     /// Reconciles a same-round batch in desktop snapshot order. New eligible
     /// windows are inserted after the then-current focus, so the last inserted
     /// window owns focus.
-    pub fn reconcile_live_windows(
+    pub fn reconcile_live_windows<W: ReconcileWindow>(
         &mut self,
-        live_windows: &[LiveWindow],
+        live_windows: &[W],
         _screen_bounds: Rect,
         focus: FocusOwner,
     ) -> Vec<LiveWindowReconcileOutcome> {
@@ -143,25 +144,25 @@ impl KnownSpaces {
             .get(&space)
             .map(|state| state.departure_slots.clone())
             .unwrap_or_default();
+        let candidates = live_windows
+            .iter()
+            .map(ReconcileWindow::reconcile_facts)
+            .collect::<Vec<_>>();
         let mut discovered = Vec::new();
-        for (snapshot_index, live) in live_windows.iter().enumerate() {
-            if existing.contains_key(&legacy_surface_to_logical(live.id())) {
+        for (snapshot_index, candidate) in candidates.iter().enumerate() {
+            let window_id = candidate.window_id;
+            if existing.contains_key(&window_id) {
                 continue;
             }
-            let seq = if let Some(sequence) = self
-                .first_seen
-                .get(&legacy_surface_to_logical(live.id()))
-                .copied()
-            {
+            let seq = if let Some(sequence) = self.first_seen.get(&window_id).copied() {
                 sequence
             } else {
                 let sequence = self.next_first_seen_seq;
                 self.next_first_seen_seq += 1;
-                self.first_seen
-                    .insert(legacy_surface_to_logical(live.id()), sequence);
+                self.first_seen.insert(window_id, sequence);
                 sequence
             };
-            discovered.push((seq, snapshot_index, legacy_surface_to_logical(live.id())));
+            discovered.push((seq, snapshot_index, window_id));
         }
         discovered.sort_by_key(|(seq, snapshot_index, window_id)| {
             departure_slots
@@ -175,10 +176,10 @@ impl KnownSpaces {
             .enumerate()
             .map(|(order, (_, _, window_id))| (window_id, order))
             .collect::<BTreeMap<_, _>>();
-        let mut ordered = live_windows.iter().collect::<Vec<_>>();
-        ordered.sort_by_key(|live| {
+        let mut ordered = (0..candidates.len()).collect::<Vec<_>>();
+        ordered.sort_by_key(|index| {
             arrival_order
-                .get(&legacy_surface_to_logical(live.id()))
+                .get(&candidates[*index].window_id)
                 .copied()
                 .unwrap_or(usize::MAX)
         });
@@ -190,16 +191,15 @@ impl KnownSpaces {
         let mut anchor = focus;
         ordered
             .into_iter()
-            .map(|live| {
-                let outcome = self.reconcile_live_window_outcome(live, anchor);
+            .map(|index| {
+                let candidate = &candidates[index];
+                let outcome = self.reconcile_live_window_outcome(candidate, anchor);
                 let inserted = outcome.class == Some(WindowClass::Tiled)
-                    && self.current_state().is_some_and(|state| {
-                        state
-                            .window_chain
-                            .contains(legacy_surface_to_logical(live.id()))
-                    });
+                    && self
+                        .current_state()
+                        .is_some_and(|state| state.window_chain.contains(candidate.window_id));
                 if inserted {
-                    anchor = FocusOwner::Tiling(legacy_surface_to_logical(live.id()));
+                    anchor = FocusOwner::Tiling(candidate.window_id);
                 }
                 outcome
             })
@@ -208,17 +208,17 @@ impl KnownSpaces {
 
     fn reconcile_live_window_outcome(
         &mut self,
-        live: &LiveWindow,
+        candidate: &ReconcileWindowFacts,
         focus: FocusOwner,
     ) -> LiveWindowReconcileOutcome {
         let Some(space) = self.current_space else {
             return LiveWindowReconcileOutcome {
-                window_id: legacy_surface_to_logical(live.id()),
+                window_id: candidate.window_id,
                 class: None,
                 restored_slot: None,
             };
         };
-        self.reconcile_live_window_in_space_outcome(space, live, focus)
+        self.reconcile_live_window_in_space_outcome(space, candidate, focus)
     }
 
     /// Classify and insert one window into `space`, whether or not that Space
@@ -230,25 +230,26 @@ impl KnownSpaces {
     /// a reconcile pass keeps classification, first-seen ordering and departure
     /// slot restoration identical; only the traversal that surrounds it is
     /// skipped.
-    pub fn reconcile_live_window_in_space(
+    pub fn reconcile_live_window_in_space<W: ReconcileWindow>(
         &mut self,
         space: SpaceId,
-        live: &LiveWindow,
+        live: &W,
         _screen_bounds: Rect,
         focus: FocusOwner,
     ) -> Option<WindowClass> {
-        self.reconcile_live_window_in_space_outcome(space, live, focus)
+        let candidate = live.reconcile_facts();
+        self.reconcile_live_window_in_space_outcome(space, &candidate, focus)
             .class
     }
 
     fn reconcile_live_window_in_space_outcome(
         &mut self,
         space: SpaceId,
-        live: &LiveWindow,
+        candidate: &ReconcileWindowFacts,
         focus: FocusOwner,
     ) -> LiveWindowReconcileOutcome {
-        let window_id = legacy_surface_to_logical(live.id());
-        let tiling_eligible = live.is_tiling_eligible();
+        let window_id = candidate.window_id;
+        let tiling_eligible = candidate.is_tiling_eligible;
         let already_in_chain = self
             .spaces
             .get(&space)
@@ -262,7 +263,11 @@ impl KnownSpaces {
                 restored_slot: None,
             };
         };
-        let facts = WindowClassificationFacts::from(live);
+        let facts = WindowClassificationFacts {
+            layer: candidate.classification.layer,
+            is_on_screen: candidate.classification.is_on_screen,
+            subrole: candidate.classification.subrole.clone(),
+        };
         let class = if let Some(rule_class) = rule_override {
             rule_class
         } else if state.user_floating.contains(&window_id) {
@@ -270,14 +275,14 @@ impl KnownSpaces {
                 window_id,
                 WindowClass::Floating,
                 facts,
-                live.is_resizable,
+                candidate.is_resizable,
             );
             WindowClass::Floating
         } else {
             let mut classified =
                 state
                     .floating_classes
-                    .classify(window_id, facts, live.is_resizable);
+                    .classify(window_id, facts, candidate.is_resizable);
             if classified == WindowClass::Tiled && !tiling_eligible {
                 classified = WindowClass::Floating;
             }
@@ -289,7 +294,7 @@ impl KnownSpaces {
             // facts, so it keeps the conservative floating default.
             if classified == WindowClass::Floating
                 && already_in_chain
-                && !live.has_accessibility_facts()
+                && !candidate.has_accessibility_facts
             {
                 WindowClass::Tiled
             } else {
@@ -329,34 +334,6 @@ impl KnownSpaces {
             class: Some(class),
             restored_slot,
         }
-    }
-
-    /// The one write a settled layout pass would owe `window_id` in `space`.
-    ///
-    /// `limits` and `live_frame` come from a direct read of that window, so
-    /// this answers while the whole-session snapshot generation is still
-    /// invalidated. The target is the same `compute_layout` /
-    /// `evaluate_layout_effect` decision a reconcile makes; the
-    /// "already in place" test is the same tolerance rule, which is what makes
-    /// the following settled pass skip the write instead of repeating it.
-    pub fn planned_window_write(
-        &self,
-        space: SpaceId,
-        window_id: LogicalWindowId,
-        limits: WindowLimits,
-        live_frame: Option<Rect>,
-        screen_bounds: Rect,
-    ) -> Option<crate::legacy::PlannedWindowWrite> {
-        let tree = self.spaces.get(&space)?.spine_tree(&self.config);
-        let (node_id, _) = tree.find_leaf(window_id)?;
-        let container_rect = *tree.compute_layout(screen_bounds).get(&node_id)?;
-        crate::legacy::planned_window_write(
-            limits,
-            live_frame,
-            container_rect,
-            screen_bounds,
-            &self.config,
-        )
     }
 }
 

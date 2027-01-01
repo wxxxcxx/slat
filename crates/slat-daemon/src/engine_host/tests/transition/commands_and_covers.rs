@@ -239,7 +239,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
             ratio: 0.2
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     ));
 
@@ -356,7 +356,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     assert!(matches!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     ));
 
@@ -461,7 +461,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
             ratio: 0.2
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     ));
     let writes = writer.writes().borrow().clone();
@@ -479,7 +479,7 @@ fn a_closed_transition_switch_writes_the_command_entries_instantly() {
     assert!(matches!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     ));
     let writes = writer.writes().borrow().clone();

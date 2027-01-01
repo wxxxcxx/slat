@@ -1,21 +1,13 @@
 use super::super::state::KnownSpaceState;
+use super::super::types::FocusOutcome;
 use super::KnownSpaces;
-use crate::legacy::{FocusCommand, FocusDirection, FocusOwner, LogicalWindowId, Rect, WindowClass};
-use slat_core::{FocusWrapping, LayoutConfig};
+use crate::{
+    FocusCommand, FocusDirection, FocusOwner, FocusWrapping, LayoutConfig, LayoutRecord,
+    LogicalWindowId, Rect, WindowClass,
+};
 use std::collections::BTreeSet;
 
-/// The Focus Owner a focus command resolves to, and whether it moved.
-///
-/// Commands compute this and then activate the window themselves: the engine
-/// never records focus, so the next command re-reads the system and continuous
-/// consumers read the `FocusChanged` trace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FocusOutcome {
-    pub owner: FocusOwner,
-    pub changed: bool,
-}
-
-impl KnownSpaces {
+impl<E: LayoutRecord, F> KnownSpaces<E, F> {
     /// Marks a floating window as the most recently used one. Recency is a
     /// durable Floating Layer fact; focus itself is not.
     pub fn focus_floating_window(&mut self, window_id: LogicalWindowId) -> bool {
@@ -240,7 +232,7 @@ impl KnownSpaces {
 }
 
 /// The first chain window, or no Focus Owner at all.
-fn first_tiling_or_none(state: &KnownSpaceState) -> FocusOwner {
+fn first_tiling_or_none<E: LayoutRecord, F>(state: &KnownSpaceState<E, F>) -> FocusOwner {
     state
         .window_chain
         .window_ids()
@@ -250,8 +242,8 @@ fn first_tiling_or_none(state: &KnownSpaceState) -> FocusOwner {
         .unwrap_or(FocusOwner::None)
 }
 
-fn first_floating_or_none(
-    state: &mut KnownSpaceState,
+fn first_floating_or_none<E: LayoutRecord, F>(
+    state: &mut KnownSpaceState<E, F>,
     floating_entry: Option<LogicalWindowId>,
 ) -> FocusOwner {
     if let Some(window_id) = floating_entry.or_else(|| state.floating_layer.entry_point()) {
@@ -264,8 +256,8 @@ fn first_floating_or_none(
 
 /// The first tiled window on the Space, or the first floating window when no
 /// tiled windows exist.
-fn first_window_or_none(
-    state: &mut KnownSpaceState,
+fn first_window_or_none<E: LayoutRecord, F>(
+    state: &mut KnownSpaceState<E, F>,
     floating_entry: Option<LogicalWindowId>,
 ) -> FocusOwner {
     let tiling = first_tiling_or_none(state);
@@ -277,7 +269,10 @@ fn first_window_or_none(
 }
 
 /// The first chain window, keeping `current` when the chain is empty.
-fn first_tiling(state: &KnownSpaceState, current: FocusOwner) -> FocusOwner {
+fn first_tiling<E: LayoutRecord, F>(
+    state: &KnownSpaceState<E, F>,
+    current: FocusOwner,
+) -> FocusOwner {
     state
         .window_chain
         .window_ids()
@@ -288,7 +283,10 @@ fn first_tiling(state: &KnownSpaceState, current: FocusOwner) -> FocusOwner {
 }
 
 /// The last chain window, keeping `current` when the chain is empty.
-fn last_tiling(state: &KnownSpaceState, current: FocusOwner) -> FocusOwner {
+fn last_tiling<E: LayoutRecord, F>(
+    state: &KnownSpaceState<E, F>,
+    current: FocusOwner,
+) -> FocusOwner {
     state
         .window_chain
         .window_ids()
@@ -298,8 +296,8 @@ fn last_tiling(state: &KnownSpaceState, current: FocusOwner) -> FocusOwner {
         .unwrap_or(current)
 }
 
-pub(super) fn directional_chain_neighbour(
-    state: &KnownSpaceState,
+pub(super) fn directional_chain_neighbour<E: LayoutRecord, F>(
+    state: &KnownSpaceState<E, F>,
     config: &LayoutConfig,
     direction: FocusDirection,
     allow_wrapping: bool,
@@ -311,7 +309,7 @@ pub(super) fn directional_chain_neighbour(
     } else {
         FocusWrapping::Off
     };
-    slat_core::directional_chain_neighbour_with_wrapping(
+    crate::directional_chain_neighbour_with_wrapping(
         &state.window_chain,
         focused,
         direction,

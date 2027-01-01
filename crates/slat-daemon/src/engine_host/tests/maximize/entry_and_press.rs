@@ -516,7 +516,7 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
         host.spaces
             .maximize_for_space(space)
             .map(|state| state.layer),
-        Some(domain::MaximizeLayer::Floating)
+        Some(slat_core::MaximizeLayer::Floating)
     );
     assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&target));
     assert!(

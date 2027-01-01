@@ -2,9 +2,10 @@ use super::types::{
     CloseWindowOutcome, EngineCommand, EngineCommandResult, FullscreenOutcome, MaximizeOutcome,
     PauseReason, QuitAppOutcome,
 };
-use crate::legacy::{
-    FocusOwner, KnownSpaces, LiveWindow, LiveWindowReconcileOutcome, LogicalWindowId, Rect,
-};
+use crate::legacy::{FocusOwner, LayoutEffect, LiveWindow, LogicalWindowId, Rect, WindowLimits};
+use slat_core::LiveWindowReconcileOutcome;
+
+pub type KnownSpaces = slat_core::KnownSpaces<LayoutEffect, WindowLimits>;
 
 /// The engine's facts: the global tiling switch, the Stage Manager pause and
 /// the screen bounds commands use when they carry no geometry.

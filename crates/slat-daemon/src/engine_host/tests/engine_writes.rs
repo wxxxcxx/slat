@@ -129,7 +129,7 @@ fn engine_converge_covers_slot_profile_ratio_changes() {
     assert!(matches!(
         result,
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     ));
     let expected = expected_tree_layout(&host, WindowId(1));

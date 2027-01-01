@@ -869,7 +869,7 @@ fn a_floating_window_stays_visible_to_its_snapshot_worker() {
     host.start();
     assert_eq!(
         host.spaces.add_floating_window(LogicalWindowId(2)),
-        slat_platform_api::legacy::ActiveSpaceOutcome::Applied,
+        slat_core::ActiveSpaceOutcome::Applied,
         "window 2 leaves the chain for the floating layer"
     );
     assert!(

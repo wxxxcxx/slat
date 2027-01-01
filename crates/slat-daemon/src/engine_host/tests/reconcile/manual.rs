@@ -179,7 +179,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
             ratio: 0.32,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let chain_before = current_view(&host.spaces).window_chain().clone();

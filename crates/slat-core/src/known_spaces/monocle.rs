@@ -3,11 +3,11 @@
 //! Maximize binds to the one window that was focused when Alt+Enter was
 //! pressed. Once active, the only automatic exit the focus trace causes is the
 //! user activating another managed window of the same Space: that window was
-//! parked behind the maximized one, so focusing it ends Maximize and restores
+//! hidden behind the maximized one, so focusing it ends Maximize and restores
 //! the ordinary layout. Non-standard windows, other Spaces and unreadable
 //! facts freeze the layout, and nothing auto-maximizes a different window.
 
-use crate::legacy::LogicalWindowId;
+use crate::LogicalWindowId;
 
 /// What the focus event trace names, resolved against the Known Space being
 /// evaluated.
@@ -36,7 +36,7 @@ pub enum MonocleFocusFact {
 pub enum MonocleDecision {
     /// Leave Maximize and the layout exactly as they are.
     Keep,
-    /// End Maximize and restore the ordinary layout (the parked neighbours
+    /// End Maximize and restore the ordinary layout (the hidden neighbours
     /// come back in their Window Chain order).
     Restore,
 }
@@ -46,7 +46,7 @@ pub enum MonocleDecision {
 /// Focus on the maximized target, a non-standard window, an unmanaged window,
 /// another Space or an unreadable fact keeps Maximize active. Focusing another
 /// managed window of the same Space (tiled or standard floating), or one that
-/// cannot take a maximize write, ends it and restores the parked neighbours.
+/// cannot take a maximize write, ends it and restores the hidden neighbours.
 pub fn monocle_decision(
     maximize_target: Option<LogicalWindowId>,
     focus: MonocleFocusFact,

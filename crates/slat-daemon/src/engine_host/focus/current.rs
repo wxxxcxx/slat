@@ -238,7 +238,7 @@ where
 
     pub(in crate::engine_host) fn activate_restored_windows(
         &self,
-        reconciled: Vec<slat_platform_api::legacy::LiveWindowReconcileOutcome>,
+        reconciled: Vec<slat_core::LiveWindowReconcileOutcome>,
     ) {
         for outcome in reconciled {
             if outcome.restored_slot.is_some()

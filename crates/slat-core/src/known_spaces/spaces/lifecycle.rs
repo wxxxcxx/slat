@@ -1,32 +1,32 @@
 use super::super::state::KnownSpaceState;
 use super::super::types::{KnownSpaceSwitchOutcome, SpaceCreationOutcome};
 use super::super::view::KnownSpaceView;
-use crate::legacy::layout::LayoutMemory;
-use crate::legacy::{ContainerTree, LogicalWindowId, SlotProfile, SpaceId, WindowClass};
-use slat_core::CoreFloatingLayer;
-use slat_core::LayoutConfig;
+use crate::{
+    ContainerTree, CoreFloatingLayer, LayoutConfig, LayoutMemory, LayoutRecord, LogicalWindowId,
+    Rect, SlotProfile, SpaceId, WindowClass,
+};
 use std::collections::BTreeMap;
 
 /// The current Known Space and every known [`KnownSpaceState`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct KnownSpaces {
-    pub(super) config: LayoutConfig,
-    pub(super) current_space: Option<SpaceId>,
-    pub(super) spaces: BTreeMap<SpaceId, KnownSpaceState>,
-    pub(super) pending_profiles: BTreeMap<SpaceId, SlotProfile>,
-    pub(super) reset_snapshots: BTreeMap<SpaceId, SlotProfile>,
-    pub(super) first_seen: BTreeMap<LogicalWindowId, u64>,
-    pub(super) next_first_seen_seq: u64,
+pub struct KnownSpaces<E: LayoutRecord = Rect, F = ()> {
+    pub(in crate::known_spaces) config: LayoutConfig,
+    pub(in crate::known_spaces) current_space: Option<SpaceId>,
+    pub(in crate::known_spaces) spaces: BTreeMap<SpaceId, KnownSpaceState<E, F>>,
+    pub(in crate::known_spaces) pending_profiles: BTreeMap<SpaceId, SlotProfile>,
+    pub(in crate::known_spaces) reset_snapshots: BTreeMap<SpaceId, SlotProfile>,
+    pub(in crate::known_spaces) first_seen: BTreeMap<LogicalWindowId, u64>,
+    pub(in crate::known_spaces) next_first_seen_seq: u64,
     /// Session-level class overrides written by a matched window rule.
     ///
     /// A rule action is intent, not durable classification: the override sits
     /// in front of the classifier so a re-read cannot undo it, and a user
     /// toggle clears it so the rule never fights the user (ADR-0032). Dropped
     /// when the window disappears and never persisted.
-    pub(super) rule_class_overrides: BTreeMap<LogicalWindowId, WindowClass>,
+    pub(in crate::known_spaces) rule_class_overrides: BTreeMap<LogicalWindowId, WindowClass>,
 }
 
-impl KnownSpaces {
+impl<E: LayoutRecord, F> KnownSpaces<E, F> {
     pub fn new(config: LayoutConfig) -> Self {
         Self::with_slot_profiles(config, BTreeMap::new())
     }
@@ -98,11 +98,11 @@ impl KnownSpaces {
         self.current_space = None;
     }
 
-    pub fn current_view(&self) -> Option<KnownSpaceView<'_>> {
+    pub fn current_view(&self) -> Option<KnownSpaceView<'_, E, F>> {
         self.view(self.current_space?)
     }
 
-    pub fn view(&self, space: SpaceId) -> Option<KnownSpaceView<'_>> {
+    pub fn view(&self, space: SpaceId) -> Option<KnownSpaceView<'_, E, F>> {
         self.spaces
             .get(&space)
             .map(|state| KnownSpaceView::new(state, &self.config))
@@ -118,7 +118,7 @@ impl KnownSpaces {
         self.spaces.get(&space).map(|state| &state.floating_layer)
     }
 
-    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory> {
+    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory<E, F>> {
         self.spaces.get(&space).map(|state| &state.layout_memory)
     }
 
@@ -129,7 +129,7 @@ impl KnownSpaces {
     pub fn layout_memory_mut_for_space(
         &mut self,
         space: Option<SpaceId>,
-    ) -> Option<&mut LayoutMemory> {
+    ) -> Option<&mut LayoutMemory<E, F>> {
         match space {
             Some(space) => self
                 .spaces
@@ -182,11 +182,13 @@ impl KnownSpaces {
         sequence
     }
 
-    pub(super) fn current_state(&self) -> Option<&KnownSpaceState> {
+    pub(in crate::known_spaces) fn current_state(&self) -> Option<&KnownSpaceState<E, F>> {
         self.spaces.get(&self.current_space?)
     }
 
-    pub(super) fn current_state_mut(&mut self) -> Option<&mut KnownSpaceState> {
+    pub(in crate::known_spaces) fn current_state_mut(
+        &mut self,
+    ) -> Option<&mut KnownSpaceState<E, F>> {
         let space = self.current_space?;
         self.spaces.get_mut(&space)
     }

@@ -31,10 +31,10 @@ pub(crate) use slat_core::{
 pub(crate) use slat_platform_api::legacy::{
     BackdropPresenting, BackdropState, Capture, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult, EngineFacts,
-    FocusDirection, FocusOwner, KnownSpaces, LayoutEffect, LogicalWindowId, PermissionReading,
-    Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId,
-    ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
-    StandInContent, StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
+    FocusDirection, FocusOwner, LayoutEffect, LogicalWindowId, PermissionReading, Point,
+    PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
+    RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StandInContent,
+    StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
     WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowSpaceMoving,
     WindowWriting, WriteIntent, evaluate_layout_effect, evaluate_placement_with_limits,
 };
@@ -59,6 +59,11 @@ pub(crate) use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub(crate) use std::sync::{Arc, Mutex};
 pub(crate) use std::thread;
 pub(crate) use std::time::{Duration, Instant};
+
+pub(crate) type KnownSpaces = slat_core::KnownSpaces<
+    slat_platform_api::legacy::LayoutEffect,
+    slat_platform_api::legacy::WindowLimits,
+>;
 
 pub(crate) const WINDOW_MARKER: &str = "Slat System Probe";
 pub(crate) const MIN_SIZE: f64 = 320.0;

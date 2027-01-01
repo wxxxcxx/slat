@@ -1,4 +1,5 @@
 use super::*;
+use slat_platform_api::legacy::KnownSpacesExt;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where

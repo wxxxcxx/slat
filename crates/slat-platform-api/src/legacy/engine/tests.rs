@@ -1,7 +1,7 @@
+use super::facts::KnownSpaces;
 use super::types::{EngineCommand, EngineCommandResult, PauseReason};
 use crate::legacy::{
-    FocusCommand, FocusDirection, FocusOwner, KnownSpaces, LogicalWindowId, Rect, SpaceId,
-    WindowClass,
+    FocusCommand, FocusDirection, FocusOwner, LogicalWindowId, Rect, SpaceId, WindowClass,
 };
 use slat_core::LayoutConfig;
 

@@ -1109,7 +1109,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/slat-platform-api/", PLATFORM_AREAS),
     # Domain modules.
     PathAreaRule("crates/slat-platform-api/src/legacy/engine/", ("engine",)),
-    PathAreaRule("crates/slat-platform-api/src/legacy/known_spaces/", ("engine", "space")),
+    PathAreaRule("crates/slat-platform-api/src/legacy/known_spaces_ext.rs", ("engine", "space")),
     PathAreaRule("crates/slat-platform-api/src/legacy/layout/", ("engine",)),
     PathAreaRule("crates/slat-platform-api/src/legacy/chain/", ("engine",)),
     PathAreaRule("crates/slat-platform-api/src/legacy/observation.rs", ("engine",)),

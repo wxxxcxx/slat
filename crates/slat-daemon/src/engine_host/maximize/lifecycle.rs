@@ -178,7 +178,7 @@ where
     pub(in crate::engine_host) fn maximize_exit_placements(
         &self,
         space: slat_platform_api::legacy::SpaceId,
-        exit: &slat_platform_api::legacy::MaximizeExit,
+        exit: &slat_core::MaximizeExit<slat_platform_api::legacy::LayoutEffect>,
         display: &DisplayInfo,
     ) -> Vec<slat_platform_api::legacy::MaximizeExitPlacement> {
         let memory = self.spaces.layout_memory_for_space(space);

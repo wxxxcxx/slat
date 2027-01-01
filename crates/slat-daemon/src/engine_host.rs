@@ -73,22 +73,23 @@ use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use slat_core::{
     BackdropConfig, FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, HotkeyCommand,
-    KeyBinding, LayoutConfig, SlotDragState, SpaceSwitchAnimation,
+    KeyBinding, LayoutConfig, SlotDragState, SlotProfileEditOutcome, SpaceSwitchAnimation,
 };
 use slat_engine::{ReconcileGate, ReconcileScheduler};
+pub(crate) use slat_platform_api::legacy::KnownSpacesExt;
 use slat_platform_api::legacy::{
     BackdropCandidates, CloseWindowOutcome, ContainerId, ContainerMoveOutcome,
     ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget,
     EngineCommand, EngineCommandResult, EngineFacts, FactValue, FocusDirection, FocusOwner,
-    FrameAnimationSpec, FullscreenOutcome, KnownSpaces, LayoutPassReport, LayoutRatioAction,
+    FrameAnimationSpec, FullscreenOutcome, LayoutEffect, LayoutPassReport, LayoutRatioAction,
     LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving,
     PointerReading, PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication,
-    RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragStateExt,
-    SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite, SurfaceId,
-    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragStateExt, SpaceId,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
+    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, backdrop_surfaces,
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,
@@ -101,6 +102,9 @@ use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+/// The concrete Known Spaces state the daemon engine drives.
+pub(crate) type KnownSpaces = slat_core::KnownSpaces<LayoutEffect, WindowLimits>;
 
 /// How many extra reconciles an unreadable focus fact may schedule before the
 /// engine stops retrying and waits for the next system event. Each retry costs

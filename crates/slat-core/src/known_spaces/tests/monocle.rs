@@ -2,7 +2,7 @@
 //! as external behavior of the Known Space.
 
 use super::support::{live, state};
-use crate::legacy::{
+use crate::{
     KnownSpaces, LogicalWindowId, MaximizeLayer, MonocleDecision, MonocleFocusFact, Rect, SpaceId,
     monocle_decision,
 };
@@ -12,7 +12,7 @@ fn two_window_spaces(space: SpaceId) -> KnownSpaces {
     spaces.reconcile_live_windows(
         &[live(1, true), live(2, true)],
         Rect::default(),
-        crate::legacy::FocusOwner::None,
+        crate::FocusOwner::None,
     );
     spaces
 }
@@ -85,19 +85,19 @@ fn a_floating_target_keeps_its_layer_on_entry_and_exit() {
 #[test]
 fn forgetting_the_maximize_target_keeps_the_record_until_the_engine_exits() {
     let mut spaces = two_window_spaces(SpaceId(1));
-    let mut parked = std::collections::BTreeMap::new();
-    parked.insert(LogicalWindowId(2), Rect::new(500.0, 0.0, 500.0, 800.0));
+    let mut hidden = std::collections::BTreeMap::new();
+    hidden.insert(LogicalWindowId(2), Rect::new(500.0, 0.0, 500.0, 800.0));
     spaces
         .start_maximize(
             LogicalWindowId(1),
             Rect::new(0.0, 0.0, 500.0, 800.0),
-            parked,
+            hidden,
         )
         .expect("maximize starts");
     spaces.remove_from_space(SpaceId(1), LogicalWindowId(1));
     let state = spaces
         .maximize_for_space(SpaceId(1))
-        .expect("the engine needs the record to restore parked neighbours");
+        .expect("the engine needs the record to restore hidden neighbours");
     assert_eq!(state.target, LogicalWindowId(1));
-    assert!(state.parked_return_frames.contains_key(&LogicalWindowId(2)));
+    assert!(state.hidden_return_frames.contains_key(&LogicalWindowId(2)));
 }

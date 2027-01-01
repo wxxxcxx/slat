@@ -137,14 +137,14 @@ where
                 }
                 EngineCommand::Insert { .. } | EngineCommand::InsertFocused(_) => {
                     EngineCommandResult::Inserted {
-                        outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
+                        outcome: Err(slat_core::WindowInsertError::Busy),
                     }
                 }
                 EngineCommand::SetSlotProfileRatio { .. }
                 | EngineCommand::AdjustLayoutRatio(_)
                 | EngineCommand::ResetSlotProfile
                 | EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
-                    outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
+                    outcome: slat_core::SlotProfileEditOutcome::Busy,
                 },
             };
         }
@@ -339,7 +339,7 @@ where
             EngineCommandResult::Inserted { outcome: Ok(_) } => self.apply_current_layout(),
             EngineCommandResult::Inserted { outcome: Err(_) } => {}
             EngineCommandResult::SlotProfileEdited {
-                outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+                outcome: slat_core::SlotProfileEditOutcome::Applied,
             } => {
                 self.apply_current_layout();
                 self.persist_slot_profiles();

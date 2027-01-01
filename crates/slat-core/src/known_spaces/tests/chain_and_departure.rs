@@ -1,7 +1,5 @@
 use super::support::{event, live, state};
-use crate::legacy::{
-    FocusOwner, KnownSpaceSwitchOutcome, LogicalWindowId, Rect, SpaceId, WindowClass,
-};
+use crate::{FocusOwner, KnownSpaceSwitchOutcome, LogicalWindowId, Rect, SpaceId, WindowClass};
 
 #[test]
 fn chain_and_profile_are_the_only_tiling_state() {
@@ -17,10 +15,7 @@ fn chain_and_profile_are_the_only_tiling_state() {
         view.focus_owner(Some(LogicalWindowId(2))),
         FocusOwner::Tiling(LogicalWindowId(2))
     );
-    assert_eq!(
-        view.slot_profile().ratio(0),
-        crate::legacy::DEFAULT_SLOT_RATIO
-    );
+    assert_eq!(view.slot_profile().ratio(0), crate::DEFAULT_SLOT_RATIO);
     assert_eq!(
         view.spine_tree().all_window_ids(),
         vec![LogicalWindowId(1), LogicalWindowId(2)]
@@ -237,12 +232,12 @@ fn container_swap_keeps_groups_contiguous_in_slot_order() {
         focus,
     );
     let outcome = spaces.swap_containers(
-        crate::legacy::ContainerId::tiling(crate::legacy::spine_leaf_id(0)),
-        crate::legacy::ContainerId::tiling(crate::legacy::spine_split_id(1)),
+        crate::ContainerId::tiling(crate::spine_leaf_id(0)),
+        crate::ContainerId::tiling(crate::spine_split_id(1)),
     );
     assert!(matches!(
         outcome,
-        crate::legacy::ContainerSwapOutcome::Swapped { .. }
+        crate::ContainerSwapOutcome::Swapped { .. }
     ));
     assert_eq!(
         spaces.current_view().unwrap().window_chain().window_ids(),
@@ -256,12 +251,10 @@ fn container_swap_keeps_groups_contiguous_in_slot_order() {
     );
     assert!(matches!(
         spaces.swap_containers(
-            crate::legacy::ContainerId::tiling(crate::legacy::spine_split_id(0)),
-            crate::legacy::ContainerId::tiling(crate::legacy::spine_split_id(1)),
+            crate::ContainerId::tiling(crate::spine_split_id(0)),
+            crate::ContainerId::tiling(crate::spine_split_id(1)),
         ),
-        crate::legacy::ContainerSwapOutcome::Rejected(
-            crate::legacy::ContainerSwapRejection::OverlappingSubtrees
-        )
+        crate::ContainerSwapOutcome::Rejected(crate::ContainerSwapRejection::OverlappingSubtrees)
     ));
 }
 
@@ -274,7 +267,7 @@ fn profiles_are_per_space_and_removal_does_not_shorten_them() {
         Rect::default(),
         focus,
     );
-    let profile = crate::legacy::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+    let profile = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), profile.clone());
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));

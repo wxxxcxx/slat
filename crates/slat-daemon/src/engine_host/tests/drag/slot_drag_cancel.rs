@@ -246,7 +246,7 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
             }
         ),
         slat_platform_api::legacy::EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     ));
     assert!(host.slot_drag.is_none());

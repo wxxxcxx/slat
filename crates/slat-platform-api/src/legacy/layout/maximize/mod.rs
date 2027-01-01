@@ -38,7 +38,7 @@ use transition::cover_visible_frame;
 pub struct MaximizeLayoutContext<'a> {
     pub window_ids: &'a [LogicalWindowId],
     pub target: LogicalWindowId,
-    /// Whether `MaximizeState::target_was_proxy` was set when entering.
+    /// Whether the maximize record held a target return state when entering.
     pub target_was_proxy: bool,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,

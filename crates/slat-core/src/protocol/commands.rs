@@ -43,6 +43,16 @@ pub enum LayoutRatioAction {
     Shrink,
 }
 
+impl LayoutRatioAction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cycle => "cycle",
+            Self::Grow => "grow",
+            Self::Shrink => "shrink",
+        }
+    }
+}
+
 /// Native fullscreen command intent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FullscreenAction {

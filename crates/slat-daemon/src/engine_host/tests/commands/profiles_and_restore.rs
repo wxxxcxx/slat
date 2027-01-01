@@ -92,7 +92,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
             ratio: 0.25,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let writes = writer.writes();
@@ -116,7 +116,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     assert_eq!(
         host.execute(EngineCommand::ResetSlotProfile),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     assert!(writer.writes().borrow().len() > writes_before_reset);
@@ -127,14 +127,14 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     assert_eq!(store.load().profiles[&SpaceId(1)].ratios()[0], 0.25);
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoResetSnapshot,
+            outcome: slat_core::SlotProfileEditOutcome::NoResetSnapshot,
         }
     );
 
@@ -144,7 +144,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
             ratio: 0.4,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let persisted = store.load().profiles[&SpaceId(1)].clone();
@@ -155,7 +155,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
             ratio: 1.0,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::InvalidRatio,
+            outcome: slat_core::SlotProfileEditOutcome::InvalidRatio,
         }
     );
     assert_eq!(store.load().profiles[&SpaceId(1)], persisted);
@@ -174,7 +174,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     assert_eq!(
         restarted.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoResetSnapshot,
+            outcome: slat_core::SlotProfileEditOutcome::NoResetSnapshot,
         },
         "the in-memory undo snapshot must not survive daemon restart"
     );

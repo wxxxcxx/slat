@@ -379,7 +379,7 @@ fn a_ratio_cycle_announces_the_share_it_just_stored() {
             ratio: 0.2,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     );
     reset_toasts(&interaction);
@@ -388,7 +388,7 @@ fn a_ratio_cycle_announces_the_share_it_just_stored() {
             slat_platform_api::legacy::LayoutRatioAction::Cycle
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     );
     assert_eq!(
@@ -415,7 +415,7 @@ fn a_refused_ratio_cycle_sends_nothing() {
     assert!(matches!(
         result,
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoFocusedTilingWindow
+            outcome: slat_core::SlotProfileEditOutcome::NoFocusedTilingWindow
         }
     ));
     assert_eq!(

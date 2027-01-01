@@ -1,34 +1,33 @@
 use super::super::state::KnownSpaceState;
 use super::super::types::{MaximizeExit, MaximizeState};
 use super::KnownSpaces;
-use crate::legacy::LayoutMemoryExt;
-use crate::legacy::{ContainerId, FocusOwner, LogicalWindowId, Rect, SpaceId};
+use crate::{ContainerId, FocusOwner, LayoutRecord, LogicalWindowId, Rect, SpaceId};
 use std::collections::{BTreeMap, BTreeSet};
 
-impl KnownSpaces {
-    pub fn parked_window_ids(&self) -> Vec<LogicalWindowId> {
+impl<E: LayoutRecord, F> KnownSpaces<E, F> {
+    pub fn hidden_window_ids(&self) -> Vec<LogicalWindowId> {
         let mut ids = BTreeSet::new();
         for state in self.spaces.values() {
-            ids.extend(state.layout_memory.parked_window_ids());
+            ids.extend(state.layout_memory.hidden_window_ids());
         }
         ids.into_iter().collect()
     }
 
-    pub fn parks_real_window(&self, window_id: LogicalWindowId) -> bool {
+    pub fn hides_real_window(&self, window_id: LogicalWindowId) -> bool {
         self.spaces
             .values()
-            .any(|state| state.layout_memory.parks_real_window(window_id))
+            .any(|state| state.layout_memory.hides_real_window(window_id))
     }
 
-    /// Every window this engine parked, with the offscreen frame it parked at
-    /// and the Known Space that owns the layout memory entry. A window can be
-    /// known by several Spaces mid-migration; the first Space in id order wins
-    /// so the projection is deterministic.
-    pub fn parked_frames(&self) -> Vec<(LogicalWindowId, Rect, SpaceId)> {
+    /// Every window this engine hides offscreen, with the frame it is hidden
+    /// at and the Known Space that owns the layout memory entry. A window can
+    /// be known by several Spaces mid-migration; the first Space in id order
+    /// wins so the projection is deterministic.
+    pub fn hidden_frames(&self) -> Vec<(LogicalWindowId, Rect, SpaceId)> {
         let mut seen = BTreeSet::new();
         let mut frames = Vec::new();
         for (space, state) in &self.spaces {
-            for (window_id, frame) in state.layout_memory.parked_frames() {
+            for (window_id, frame) in state.layout_memory.hidden_frames() {
                 if seen.insert(window_id) {
                     frames.push((window_id, frame, *space));
                 }
@@ -37,13 +36,12 @@ impl KnownSpaces {
         frames
     }
 
-    /// Rewrites one parked window's remembered offscreen frame. Returns whether
-    /// a Space recorded the park; a window this engine never parked is left
-    /// alone.
-    pub fn reanchor_parked_window(&mut self, window_id: LogicalWindowId, frame: Rect) -> bool {
+    /// Rewrites one hidden window's remembered offscreen frame. Returns whether
+    /// a Space recorded the hide; a window this engine never hid is left alone.
+    pub fn reanchor_hidden_window(&mut self, window_id: LogicalWindowId, frame: Rect) -> bool {
         self.spaces
             .values_mut()
-            .any(|state| state.layout_memory.reanchor_parked_window(window_id, frame))
+            .any(|state| state.layout_memory.reanchor_hidden_window(window_id, frame))
     }
 
     pub fn focus_owner_for_space(
@@ -151,8 +149,12 @@ impl KnownSpaces {
             .and_then(|view| view.focused_window_id(focus_event))
     }
 
-    pub fn maximize_for_space(&self, space: SpaceId) -> Option<&MaximizeState> {
+    pub fn maximize_for_space(&self, space: SpaceId) -> Option<&MaximizeState<E>> {
         self.spaces.get(&space)?.maximize.as_ref()
+    }
+
+    pub fn maximize_for_space_mut(&mut self, space: SpaceId) -> Option<&mut MaximizeState<E>> {
+        self.spaces.get_mut(&space)?.maximize.as_mut()
     }
 
     pub fn maximize_target(&self) -> Option<LogicalWindowId> {
@@ -167,10 +169,10 @@ impl KnownSpaces {
         &mut self,
         target: LogicalWindowId,
         target_return_frame: Rect,
-        parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
-    ) -> Option<MaximizeState> {
+        hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
+    ) -> Option<MaximizeState<E>> {
         self.current_state_mut()?
-            .start_maximize(target, target_return_frame, parked_return_frames)
+            .start_maximize(target, target_return_frame, hidden_return_frames)
     }
 
     /// [`Self::start_maximize`] addressed to a named Known Space: Monocle's
@@ -181,19 +183,19 @@ impl KnownSpaces {
         space: SpaceId,
         target: LogicalWindowId,
         target_return_frame: Rect,
-        parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
-    ) -> Option<MaximizeState> {
+        hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
+    ) -> Option<MaximizeState<E>> {
         self.spaces.get_mut(&space)?.start_maximize(
             target,
             target_return_frame,
-            parked_return_frames,
+            hidden_return_frames,
         )
     }
 
     /// Ends Maximize in a named Known Space without switching the active
     /// Space. Lifecycle exits can target a display or Space that is no longer
     /// current when the event arrives.
-    pub fn stop_maximize_in_space(&mut self, space: SpaceId) -> Option<MaximizeExit> {
+    pub fn stop_maximize_in_space(&mut self, space: SpaceId) -> Option<MaximizeExit<E>> {
         self.spaces.get_mut(&space)?.stop_maximize()
     }
 

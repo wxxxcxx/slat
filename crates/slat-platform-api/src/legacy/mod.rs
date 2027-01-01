@@ -22,7 +22,7 @@ mod ids {
         WindowId(u32::try_from(logical.0).unwrap_or(u32::MAX))
     }
 }
-mod known_spaces;
+mod known_spaces_ext;
 mod layout;
 mod layout_presentation;
 mod native_anim;
@@ -45,19 +45,12 @@ pub use chain::{
     spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
 };
 pub use engine::{
-    CloseWindowOutcome, ContainerSwapOutcome, ContainerSwapRejection, EngineCommand,
-    EngineCommandResult, EngineFacts, FullscreenOutcome, MaximizeOutcome, PauseReason,
-    QuitAppOutcome,
+    CloseWindowOutcome, EngineCommand, EngineCommandResult, EngineFacts, FullscreenOutcome,
+    MaximizeOutcome, PauseReason, QuitAppOutcome,
 };
 pub use floating::{is_non_standard_window, maximize_window_disposition};
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
-pub use known_spaces::{
-    ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
-    KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutRatioAction,
-    LiveWindowReconcileOutcome, MaximizeExit, MaximizeLayer, MaximizeState, MonocleDecision,
-    MonocleFocusFact, SlotProfileEditOutcome, SpaceCreationOutcome, WindowInsertError,
-    monocle_decision,
-};
+pub use known_spaces_ext::KnownSpacesExt;
 pub use layout::{
     FrameTransition, InteractivePreview, InteractivePreviewEntry, InterruptibleLayoutPresentation,
     LayoutEffect, LayoutMemoryExt, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
@@ -105,14 +98,15 @@ pub use rules::{
     TitlePatternError, WindowRule, rule_facts_for_live_window,
 };
 pub use slat_core::{
-    ContainerId, ContainerIdParseError, ContainerMoveOutcome, CreateSpaceOutcome,
-    DestroySpaceOutcome, DestroySpaceTarget, DisplayFocusOutcome, DisplayId, DisplayInfo,
-    DisplayTarget, LogicalWindowId, MoveSpaceOutcome, MoveSpaceTarget, NodeId, OwnedDisplay,
-    OwnerRule, Point, ProcessId, Rect, ResolvedSpaceTarget, Size, SpaceId, SpaceInfo, SpaceStep,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceTarget, SpaceType, SurfaceId, WindowId,
-    WindowLayer, active_display, adjacent_display, adjacent_space, adjacent_space_with_wrap,
-    current_space_is_fullscreen, focus_display, geometry_hint_display, owned_current_space,
-    owner_display, owner_display_for_any, owner_display_for_any_with_rule, owner_display_with_rule,
+    ChainEdge, ContainerId, ContainerIdParseError, ContainerMoveOutcome, ContainerSwapOutcome,
+    ContainerSwapRejection, CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget,
+    DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget, LayoutRatioAction, LogicalWindowId,
+    MoveSpaceOutcome, MoveSpaceTarget, NodeId, OwnedDisplay, OwnerRule, Point, ProcessId, Rect,
+    ResolvedSpaceTarget, Size, SpaceId, SpaceInfo, SpaceStep, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceTarget, SpaceType, SurfaceId, WindowId, WindowLayer, active_display,
+    adjacent_display, adjacent_space, adjacent_space_with_wrap, current_space_is_fullscreen,
+    focus_display, geometry_hint_display, owned_current_space, owner_display,
+    owner_display_for_any, owner_display_for_any_with_rule, owner_display_with_rule,
     plan_destroy_space, plan_move_space, resolve_display_target, resolve_space_target,
     resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
     visible_space_for_window,

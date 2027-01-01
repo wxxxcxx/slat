@@ -30,8 +30,10 @@ pub use maximize::{
     push_out_rect_for_sibling,
 };
 #[cfg(test)]
+pub use reconcile::LayoutMemory;
+pub use reconcile::LayoutMemoryExt;
+#[cfg(test)]
 use reconcile::{CLAMPED_RETRY_LIMIT, MismatchProgress};
-pub use reconcile::{LayoutMemory, LayoutMemoryExt};
 pub use report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
     StandInCoverFlight,

@@ -153,18 +153,18 @@ where
         if self.space_is_visible(space) != Some(true) {
             return;
         }
-        match slat_platform_api::legacy::monocle_decision(
+        match slat_core::monocle_decision(
             self.spaces
                 .maximize_for_space(space)
                 .map(|state| state.target),
             self.maximize_focus_fact(space),
         ) {
-            slat_platform_api::legacy::MonocleDecision::Restore => {
+            slat_core::MonocleDecision::Restore => {
                 // The focus itself caused this exit, so do not take focus back
                 // from the window the user just chose.
                 self.exit_maximize_in_space_with_focus(space, false);
             }
-            slat_platform_api::legacy::MonocleDecision::Keep => {}
+            slat_core::MonocleDecision::Keep => {}
         }
     }
 
@@ -217,8 +217,8 @@ where
     fn maximize_focus_fact(
         &self,
         space: slat_platform_api::legacy::SpaceId,
-    ) -> slat_platform_api::legacy::MonocleFocusFact {
-        use slat_platform_api::legacy::MonocleFocusFact;
+    ) -> slat_core::MonocleFocusFact {
+        use slat_core::MonocleFocusFact;
         // No readable focus window is a missing fact, not a change: freezing
         // is the only fail-closed answer (ADR-0032 constraint 3).
         let Some(focused) = self.focus_event() else {
@@ -368,14 +368,14 @@ where
             }
             EngineCommand::Insert { .. } | EngineCommand::InsertFocused(_) => {
                 EngineCommandResult::Inserted {
-                    outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
+                    outcome: Err(slat_core::WindowInsertError::Busy),
                 }
             }
             EngineCommand::SetSlotProfileRatio { .. }
             | EngineCommand::AdjustLayoutRatio(_)
             | EngineCommand::ResetSlotProfile
             | EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
-                outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
+                outcome: slat_core::SlotProfileEditOutcome::Busy,
             },
             _ => return None,
         })

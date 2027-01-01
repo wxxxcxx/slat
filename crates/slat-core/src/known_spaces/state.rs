@@ -1,10 +1,9 @@
 use super::types::{MaximizeExit, MaximizeLayer, MaximizeState};
-use crate::legacy::layout::{LayoutMemory, LayoutMemoryExt};
-use crate::legacy::{
-    ContainerId, ContainerTree, FocusOwner, LogicalWindowId, Rect, SlotProfile, WindowChain,
+use crate::{
+    ContainerId, ContainerTree, CoreFloatingLayer, FloatingClassificationCache, FocusOwner,
+    LayoutConfig, LayoutMemory, LayoutRecord, LogicalWindowId, Rect, SlotProfile, WindowChain,
     WindowChainEntry, spine_tree,
 };
-use slat_core::{CoreFloatingLayer, FloatingClassificationCache, LayoutConfig};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One Known Space's complete engine state.
@@ -14,19 +13,19 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A Spine Tree is never stored here, and the Focus Owner is never stored at
 /// all: it is resolved on demand from the last `FocusChanged` event.
 #[derive(Debug, Clone, PartialEq)]
-pub struct KnownSpaceState {
-    pub(in crate::legacy::known_spaces) window_chain: WindowChain,
-    pub(in crate::legacy::known_spaces) slot_profile: SlotProfile,
-    pub(in crate::legacy::known_spaces) departure_slots: BTreeMap<LogicalWindowId, usize>,
-    pub(in crate::legacy::known_spaces) floating_layer: CoreFloatingLayer,
-    pub(in crate::legacy::known_spaces) floating_classes: FloatingClassificationCache,
-    pub(in crate::legacy::known_spaces) user_floating: BTreeSet<LogicalWindowId>,
-    pub(in crate::legacy::known_spaces) layout_memory: LayoutMemory,
-    pub(in crate::legacy::known_spaces) maximize: Option<MaximizeState>,
+pub struct KnownSpaceState<E: LayoutRecord = Rect, F = ()> {
+    pub(in crate::known_spaces) window_chain: WindowChain,
+    pub(in crate::known_spaces) slot_profile: SlotProfile,
+    pub(in crate::known_spaces) departure_slots: BTreeMap<LogicalWindowId, usize>,
+    pub(in crate::known_spaces) floating_layer: CoreFloatingLayer,
+    pub(in crate::known_spaces) floating_classes: FloatingClassificationCache,
+    pub(in crate::known_spaces) user_floating: BTreeSet<LogicalWindowId>,
+    pub(in crate::known_spaces) layout_memory: LayoutMemory<E, F>,
+    pub(in crate::known_spaces) maximize: Option<MaximizeState<E>>,
 }
 
-impl KnownSpaceState {
-    pub(in crate::legacy::known_spaces) fn new(slot_profile: SlotProfile) -> Self {
+impl<E: LayoutRecord, F> KnownSpaceState<E, F> {
+    pub(in crate::known_spaces) fn new(slot_profile: SlotProfile) -> Self {
         Self {
             window_chain: WindowChain::default(),
             slot_profile,
@@ -47,7 +46,7 @@ impl KnownSpaceState {
     /// Space's own entry point so continuous consumers always have a container
     /// to draw. Commands never reach this: they resolve their source with a
     /// live read and fail closed instead.
-    pub(in crate::legacy::known_spaces) fn focus_owner_for(
+    pub(in crate::known_spaces) fn focus_owner_for(
         &self,
         focus_event: Option<LogicalWindowId>,
     ) -> FocusOwner {
@@ -68,7 +67,7 @@ impl KnownSpaceState {
     /// Insertion position and per-Space reporting use this: a Space the focus
     /// event does not name has no Focus Owner, which is different from the
     /// entry-point fallback continuous consumers draw with.
-    pub(in crate::legacy::known_spaces) fn focus_in_space(
+    pub(in crate::known_spaces) fn focus_in_space(
         &self,
         focus_event: Option<LogicalWindowId>,
     ) -> FocusOwner {
@@ -86,7 +85,7 @@ impl KnownSpaceState {
     /// The Focus Owner a Space falls back to when the focus event names no
     /// window of this Space: the first chain window, else the Floating Layer
     /// entry point.
-    pub(in crate::legacy::known_spaces) fn entry_focus_owner(&self) -> FocusOwner {
+    pub(in crate::known_spaces) fn entry_focus_owner(&self) -> FocusOwner {
         self.window_chain
             .window_ids()
             .first()
@@ -96,12 +95,12 @@ impl KnownSpaceState {
             .unwrap_or(FocusOwner::None)
     }
 
-    pub(in crate::legacy::known_spaces) fn ensure_profile_for_chain(&mut self) {
+    pub(in crate::known_spaces) fn ensure_profile_for_chain(&mut self) {
         let slots = self.window_chain.len().saturating_sub(1);
         self.slot_profile.ensure_len(slots);
     }
 
-    pub(in crate::legacy::known_spaces) fn insert_tiling_window(
+    pub(in crate::known_spaces) fn insert_tiling_window(
         &mut self,
         window_id: LogicalWindowId,
         first_seen_seq: u64,
@@ -110,7 +109,7 @@ impl KnownSpaceState {
         let _ = self.insert_tiling_window_with_restore(window_id, first_seen_seq, focus);
     }
 
-    pub(in crate::legacy::known_spaces) fn insert_tiling_window_with_restore(
+    pub(in crate::known_spaces) fn insert_tiling_window_with_restore(
         &mut self,
         window_id: LogicalWindowId,
         first_seen_seq: u64,
@@ -131,15 +130,12 @@ impl KnownSpaceState {
         restored_slot
     }
 
-    pub(in crate::legacy::known_spaces) fn remove_tiling_window(
-        &mut self,
-        window_id: LogicalWindowId,
-    ) {
+    pub(in crate::known_spaces) fn remove_tiling_window(&mut self, window_id: LogicalWindowId) {
         let departure_slot = self.window_chain.position(window_id);
         self.remove_tiling_window_at(window_id, departure_slot);
     }
 
-    pub(in crate::legacy::known_spaces) fn remove_tiling_window_at(
+    pub(in crate::known_spaces) fn remove_tiling_window_at(
         &mut self,
         window_id: LogicalWindowId,
         departure_slot: Option<usize>,
@@ -155,7 +151,7 @@ impl KnownSpaceState {
     /// Drops a window from all per-Space facts without recording a departure
     /// slot. Used when an unpublished temporary logical window is folded back
     /// into its original window: it never owned a slot worth restoring.
-    pub(in crate::legacy::known_spaces) fn discard_window(&mut self, window_id: LogicalWindowId) {
+    pub(in crate::known_spaces) fn discard_window(&mut self, window_id: LogicalWindowId) {
         if self.window_chain.remove(window_id).is_some() {
             self.slot_profile
                 .truncate_len(self.window_chain.len().saturating_sub(1));
@@ -167,20 +163,17 @@ impl KnownSpaceState {
         if let Some(maximize) = &mut self.maximize
             && maximize.target != window_id
         {
-            maximize.parked_return_frames.remove(&window_id);
+            maximize.hidden_return_frames.remove(&window_id);
         }
     }
 
     /// Drops a window from all per-Space facts. Slot Profile ratios stay put.
-    pub(in crate::legacy::known_spaces) fn forget_window(&mut self, window_id: LogicalWindowId) {
+    pub(in crate::known_spaces) fn forget_window(&mut self, window_id: LogicalWindowId) {
         let departure_slot = self.window_chain.position(window_id);
         self.forget_window_at(window_id, departure_slot);
     }
 
-    pub(in crate::legacy::known_spaces) fn forget_windows(
-        &mut self,
-        window_ids: &[LogicalWindowId],
-    ) {
+    pub(in crate::known_spaces) fn forget_windows(&mut self, window_ids: &[LogicalWindowId]) {
         let departure_slots = window_ids
             .iter()
             .filter_map(|window_id| {
@@ -194,7 +187,7 @@ impl KnownSpaceState {
         }
     }
 
-    pub(in crate::legacy::known_spaces) fn forget_window_at(
+    pub(in crate::known_spaces) fn forget_window_at(
         &mut self,
         window_id: LogicalWindowId,
         departure_slot: Option<usize>,
@@ -205,16 +198,16 @@ impl KnownSpaceState {
         self.user_floating.remove(&window_id);
         self.layout_memory.forget(window_id);
         // A vanished maximize target keeps the transient record one tick so
-        // the engine can exit Maximize and restore the parked neighbours; the
+        // the engine can exit Maximize and restore the hidden neighbours; the
         // record is cleared by that exit, never silently here.
         if let Some(maximize) = &mut self.maximize
             && maximize.target != window_id
         {
-            maximize.parked_return_frames.remove(&window_id);
+            maximize.hidden_return_frames.remove(&window_id);
         }
     }
 
-    pub(in crate::legacy::known_spaces) fn window_ids(&self) -> Vec<LogicalWindowId> {
+    pub(in crate::known_spaces) fn window_ids(&self) -> Vec<LogicalWindowId> {
         let mut ids = self.window_chain.window_ids();
         ids.extend(self.floating_layer.order().iter().copied());
         ids.sort_unstable();
@@ -222,19 +215,16 @@ impl KnownSpaceState {
         ids
     }
 
-    pub(in crate::legacy::known_spaces) fn contains_window(
-        &self,
-        window_id: LogicalWindowId,
-    ) -> bool {
+    pub(in crate::known_spaces) fn contains_window(&self, window_id: LogicalWindowId) -> bool {
         self.window_chain.contains(window_id) || self.floating_layer.contains(window_id)
     }
 
-    pub(in crate::legacy::known_spaces) fn start_maximize(
+    pub(in crate::known_spaces) fn start_maximize(
         &mut self,
         target: LogicalWindowId,
         target_return_frame: Rect,
-        parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
-    ) -> Option<MaximizeState> {
+        hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
+    ) -> Option<MaximizeState<E>> {
         if self.maximize.is_some() {
             return None;
         }
@@ -250,7 +240,7 @@ impl KnownSpaceState {
             target,
             target_return_frame,
             layer,
-            parked_return_frames,
+            hidden_return_frames,
             chain_at_entry,
         );
         self.maximize = Some(state.clone());
@@ -263,18 +253,17 @@ impl KnownSpaceState {
         target: LogicalWindowId,
         target_return_frame: Rect,
         layer: MaximizeLayer,
-        parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
+        hidden_return_frames: BTreeMap<LogicalWindowId, Rect>,
         chain_at_entry: Vec<LogicalWindowId>,
-    ) -> MaximizeState {
-        let target_was_parked = self.layout_memory.parks_real_window(target);
-        let target_was_proxy = self.layout_memory.has_standin_proxy(target);
+    ) -> MaximizeState<E> {
         // A normal floating target returns to the frame it had when Maximize
-        // began. Only proxy presentation needs the remembered layout effect so
-        // the stand-in can be recreated after exit.
-        let target_return_state = target_was_proxy
-            .then(|| self.layout_memory.applied(target))
-            .flatten();
-        let parked_return_states = parked_return_frames
+        // began. Only a covered target needs the remembered layout record so
+        // its visible face can be recreated after exit.
+        let target_return_state = self
+            .layout_memory
+            .applied(target)
+            .filter(|state| state.hides_real_window() && state.visible_rect().is_some());
+        let hidden_return_states = hidden_return_frames
             .keys()
             .filter_map(|window_id| {
                 self.layout_memory
@@ -286,33 +275,26 @@ impl KnownSpaceState {
             target,
             target_return_frame,
             layer,
-            target_was_parked,
-            target_was_proxy,
             target_return_state,
-            parked_return_frames,
-            parked_return_states,
+            hidden_return_frames,
+            hidden_return_states,
             chain_at_entry,
         }
     }
 
-    pub(in crate::legacy::known_spaces) fn stop_maximize(&mut self) -> Option<MaximizeExit> {
+    pub(in crate::known_spaces) fn stop_maximize(&mut self) -> Option<MaximizeExit<E>> {
         let state = self.maximize.take()?;
         Some(MaximizeExit {
             target: state.target,
             target_return_frame: state.target_return_frame,
             layer: state.layer,
-            target_was_parked: state.target_was_parked,
-            target_was_proxy: state.target_was_proxy,
             target_return_state: state.target_return_state,
-            parked_return_frames: state.parked_return_frames,
-            parked_return_states: state.parked_return_states,
+            hidden_return_frames: state.hidden_return_frames,
+            hidden_return_states: state.hidden_return_states,
         })
     }
 
-    pub(in crate::legacy::known_spaces) fn spine_tree(
-        &self,
-        config: &LayoutConfig,
-    ) -> ContainerTree {
+    pub(in crate::known_spaces) fn spine_tree(&self, config: &LayoutConfig) -> ContainerTree {
         spine_tree(&self.window_chain, &self.slot_profile, config.clone())
     }
 
@@ -321,7 +303,7 @@ impl KnownSpaceState {
     ///
     /// The tree is rebuilt per call and never stored, so the focus input lives
     /// exactly as long as one pass instead of becoming a second focus record.
-    pub(in crate::legacy::known_spaces) fn spine_tree_with_focus(
+    pub(in crate::known_spaces) fn spine_tree_with_focus(
         &self,
         config: &LayoutConfig,
         focus: FocusOwner,
@@ -337,7 +319,7 @@ impl KnownSpaceState {
         tree
     }
 
-    pub(in crate::legacy::known_spaces) fn container_window_ids(
+    pub(in crate::known_spaces) fn container_window_ids(
         &self,
         container_id: ContainerId,
         config: &LayoutConfig,

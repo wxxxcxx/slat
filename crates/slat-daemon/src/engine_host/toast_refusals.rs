@@ -24,10 +24,10 @@ where
                 outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer),
             },
             EngineCommand::InsertFocused(_) => EngineCommandResult::Inserted {
-                outcome: Err(slat_platform_api::legacy::WindowInsertError::NoFocusedWindow),
+                outcome: Err(slat_core::WindowInsertError::NoFocusedWindow),
             },
             EngineCommand::AdjustLayoutRatio(_) => EngineCommandResult::SlotProfileEdited {
-                outcome: slat_platform_api::legacy::SlotProfileEditOutcome::NoFocusedTilingWindow,
+                outcome: slat_core::SlotProfileEditOutcome::NoFocusedTilingWindow,
             },
             _ => EngineCommandResult::Paused {
                 reason: slat_platform_api::legacy::PauseReason::StageManager,

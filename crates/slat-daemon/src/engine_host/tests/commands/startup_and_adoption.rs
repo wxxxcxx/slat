@@ -178,7 +178,7 @@ fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
             slot: 0,
         }),
         EngineCommandResult::Inserted {
-            outcome: Err(slat_platform_api::legacy::WindowInsertError::UnknownWindow)
+            outcome: Err(slat_core::WindowInsertError::UnknownWindow)
         }
     ));
     assert_eq!(

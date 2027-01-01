@@ -106,7 +106,7 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
             false,
             FocusOwner::None,
         ),
-        slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved
+        slat_core::ContainerSpaceMoveOutcome::Moved
     );
     world
         .borrow_mut()
