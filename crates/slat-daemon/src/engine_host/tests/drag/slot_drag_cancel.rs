@@ -65,17 +65,11 @@ fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let config = current_view(&host.spaces).spine_tree().config;
-    let chain = slat_platform_api::legacy::WindowChain::from_entries(vec![
-        slat_platform_api::legacy::WindowChainEntry {
-            window_id: LogicalWindowId(1),
-            first_seen_seq: 0,
-        },
-    ]);
-    let tree = slat_platform_api::legacy::spine_tree(
-        &chain,
-        &slat_platform_api::legacy::SlotProfile::default(),
-        config,
-    );
+    let chain = slat_core::WindowChain::from_entries(vec![slat_core::WindowChainEntry {
+        window_id: LogicalWindowId(1),
+        first_seen_seq: 0,
+    }]);
+    let tree = slat_core::spine_tree(&chain, &slat_core::SlotProfile::default(), config);
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()

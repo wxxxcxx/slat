@@ -74,7 +74,7 @@ fn monocle_entry_parks_a_target_that_memory_believes_is_covered() {
     let display = host.target_display().unwrap().visible_frame;
     let target = LogicalWindowId(1);
     let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let offscreen_rect = slat_platform_api::legacy::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         proxy_rect.size,
         display,
         host.spaces.config().offscreen_corner,

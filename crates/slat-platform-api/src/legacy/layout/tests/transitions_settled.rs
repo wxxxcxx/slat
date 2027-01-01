@@ -2,12 +2,12 @@ use super::support::{fixture, fixture_for, run};
 use super::transition_support::{animated, command_pass, hand_preview, write_entry};
 use crate::legacy::layout::{
     LayoutMemory, LayoutMemoryExt, LayoutWindowStatus, apply_settled_preview_with_transitions,
-    calculate_offscreen_rect, preview_settled_layout,
+    preview_settled_layout,
 };
-use crate::legacy::{
-    ContainerNode, InstantPresentation, LogicalWindowId, Rect, Size, WindowLimits,
-};
+use crate::legacy::{InstantPresentation, LogicalWindowId, Rect, Size, WindowLimits};
+use slat_core::ContainerNode;
 use slat_core::OffscreenCorner;
+use slat_core::calculate_offscreen_rect;
 use slat_core::frame_is_visible;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;

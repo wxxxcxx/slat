@@ -71,6 +71,7 @@ use crate::profile_store::SlotProfileStore;
 use crate::standin_host::{StandInHost, StandInHostPort, StandInPresenterBridge, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
+use slat_core::WindowClass;
 use slat_core::{
     BackdropConfig, FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, HotkeyCommand,
     KeyBinding, LayoutConfig, SlotDragState, SlotProfileEditOutcome, SpaceSwitchAnimation,
@@ -88,7 +89,7 @@ use slat_platform_api::legacy::{
     RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragStateExt, SpaceId,
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
     StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, backdrop_surfaces,
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,

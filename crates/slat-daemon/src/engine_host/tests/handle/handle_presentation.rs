@@ -342,8 +342,7 @@ pub(crate) fn release_world() -> ReleaseWorld {
                 .is_some_and(|node| node.all_leaves().len() == 2)
         })
         .expect("the two-window tree has one root Split handle");
-    let horizontal =
-        placement.orientation == slat_platform_api::legacy::SplitOrientation::Horizontal;
+    let horizontal = placement.orientation == slat_core::SplitOrientation::Horizontal;
     let handle_centre = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,

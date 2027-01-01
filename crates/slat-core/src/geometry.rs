@@ -2,8 +2,8 @@
 
 use crate::config::OffscreenCorner;
 
-/// The offscreen park frame for a window of `window_size` anchored at
-/// `corner` of `screen_bounds`.
+/// The offscreen (hidden) frame for a window of `window_size` anchored just
+/// outside `corner` of `screen_bounds`.
 pub fn calculate_offscreen_rect(
     window_size: Size,
     screen_bounds: Rect,

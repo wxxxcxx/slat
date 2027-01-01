@@ -7,7 +7,8 @@
 //! The state model is Idle (fully transparent) / Hover (immediate, half
 //! transparent) / Dragging (highlighted).
 
-use crate::legacy::{Rect, SplitDividerPresentationSpec, SplitOrientation};
+use crate::legacy::{Rect, SplitDividerPresentationSpec};
+use slat_core::SplitOrientation;
 
 /// The gap the divider spans between two adjacent windows, in points.
 ///
@@ -85,7 +86,8 @@ mod tests {
         RAIL_FADE_LOCATIONS, SplitDividerState, divider_line_thickness, divider_pill_length,
         divider_rect, divider_thickness, seam_gap,
     };
-    use crate::legacy::{Rect, SplitDividerPresentationSpec, SplitOrientation};
+    use crate::legacy::{Rect, SplitDividerPresentationSpec};
+    use slat_core::SplitOrientation;
 
     #[test]
     fn the_hot_zone_spans_the_whole_seam() {

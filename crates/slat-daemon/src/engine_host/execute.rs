@@ -244,7 +244,7 @@ where
                         .tiling_window_id()
                         .or_else(|| focus.floating_window_id())
                 });
-                if layer == slat_platform_api::legacy::WindowClass::Tiled
+                if layer == slat_core::WindowClass::Tiled
                     && self.desktop_io_enabled
                     && let Some(window_id) = toggled
                     && let Some(surface) = self.active_surface(window_id)
@@ -262,7 +262,7 @@ where
                     memory.record_live_frame(window_id, live_frame);
                 }
                 self.apply_reflow_layout();
-                if layer == slat_platform_api::legacy::WindowClass::Floating
+                if layer == slat_core::WindowClass::Floating
                     && self.desktop_io_enabled
                     && let Some((window_id, proxy_rect, target_rect)) = toggle_floating_restore
                 {
@@ -273,7 +273,7 @@ where
                         Instant::now(),
                     );
                     self.standins.order_in_standin(window_id);
-                } else if layer == slat_platform_api::legacy::WindowClass::Tiled
+                } else if layer == slat_core::WindowClass::Tiled
                     && let Some(window_id) = toggled
                 {
                     self.standins.order_in_standin(window_id);
@@ -288,7 +288,7 @@ where
                     toggled.and_then(|window_id| self.active_surface(window_id)),
                     owner,
                 );
-                if layer == slat_platform_api::legacy::WindowClass::Floating {
+                if layer == slat_core::WindowClass::Floating {
                     self.raise_floating_windows();
                 }
                 // The e2e fake desktop reports the window this command just

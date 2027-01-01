@@ -233,13 +233,13 @@ pub struct LayoutConfig {
     /// System-tween permission for the direct-write path (ADR-0044 §5):
     /// `true` lets fitting layout targets write with animation intent and
     /// keeps Floating Move animated; `false` makes every direct write
-    /// instant (a park-path flight is still available to non-fitting
+    /// instant (an offscreen flight is still available to non-fitting
     /// targets). Floating Move, which has no stand-in, always reads this
     /// switch.
     pub window_frame_animation: bool,
     /// Whether layout changes animate at all (ADR-0044): the total switch.
     /// Off means both paths write instantly — direct writes lose their
-    /// animation intent and parked windows land without a flight.
+    /// animation intent and offscreen windows land without a flight.
     pub layout_transition_animation: bool,
     /// Engine layout-transition timeline duration, in milliseconds (ADR-0046
     /// §2 as amended); 0 disables animation exactly like the animation switch.

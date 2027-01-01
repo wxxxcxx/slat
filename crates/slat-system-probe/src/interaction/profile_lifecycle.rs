@@ -9,7 +9,8 @@ use crate::restore_probes::{
     send_probe_rpc, spawn_probe_daemon_with_windows, wait_for_live_socket, wait_for_log_stage,
 };
 use crate::*;
-use slat_platform_api::legacy::{SplitOrientation, WindowId};
+use slat_core::SplitOrientation;
+use slat_platform_api::legacy::WindowId;
 
 pub(super) fn verify_split_handle_profile_lifecycle(
     desktop: &SystemDesktop,
@@ -139,7 +140,7 @@ pub(super) fn verify_split_handle_profile_lifecycle(
     if reset_profile.len() != minimum_profile.len()
         || reset_profile
             .iter()
-            .any(|ratio| (*ratio - slat_platform_api::legacy::DEFAULT_SLOT_RATIO).abs() > 1e-12)
+            .any(|ratio| (*ratio - slat_core::DEFAULT_SLOT_RATIO).abs() > 1e-12)
     {
         return Err(ProbeFailure::Failed(format!(
             "profile reset did not fill the current profile with defaults: {reset_profile:?}"

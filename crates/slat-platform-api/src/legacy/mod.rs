@@ -40,10 +40,6 @@ pub use backdrop::{
     BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
     backdrop_surfaces, route_backdrop_surfaces, route_backdrop_surfaces_with, surface_window,
 };
-pub use chain::{
-    DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
-    spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
-};
 pub use engine::{
     CloseWindowOutcome, EngineCommand, EngineCommandResult, EngineFacts, FullscreenOutcome,
     MaximizeOutcome, PauseReason, QuitAppOutcome,
@@ -55,16 +51,15 @@ pub use layout::{
     FrameTransition, InteractivePreview, InteractivePreviewEntry, InterruptibleLayoutPresentation,
     LayoutEffect, LayoutMemoryExt, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
     LayoutWindowStatus, MaximizeExitPlacement, MaximizeExitPlanInput, MaximizeLayoutContext,
-    ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, StandInCoverFlight,
-    TransitionInterruption, accommodates, apply_interactive_layout_with_presentation,
-    apply_maximize_exit_placements, apply_maximize_layout, apply_settled_layout_with_transitions,
+    PlannedWindowWrite, StandInCoverFlight, TransitionInterruption, accommodates,
+    apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
+    apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, apply_settled_targets_with_transitions,
-    calculate_offscreen_rect, classify_settle_write_axes, constrained_maximize_target_rect,
-    cover_transition, evaluate_layout_effect, evaluate_placement_with_limits,
-    land_transition_window, land_transition_window_off_space, layout_effect_from_placement,
-    maximize_target_rect, maximized_border_rect, placement_label, plan_maximize_exit_placements,
-    planned_window_write, preview_interactive_layout, push_out_rect_for_sibling,
-    rectangles_within_tolerance,
+    classify_settle_write_axes, constrained_maximize_target_rect, cover_transition,
+    evaluate_layout_effect, evaluate_placement_with_limits, land_transition_window,
+    land_transition_window_off_space, layout_effect_from_placement, maximize_target_rect,
+    maximized_border_rect, placement_label, plan_maximize_exit_placements, planned_window_write,
+    preview_interactive_layout, push_out_rect_for_sibling,
 };
 pub use layout_presentation::{
     AnimationRoute, CompletionDisposition, InstantPresentation, LandingRequest, LayoutChangeKind,
@@ -111,7 +106,6 @@ pub use slat_core::{
     resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
     visible_space_for_window,
 };
-pub use slat_core::{ContainerNode, ContainerTree, SplitOrientation, WindowClass};
 pub use slat_platform_api::{BackdropState, ToastLevel, ToastText};
 pub use slat_platform_api::{
     Capture, CaptureFailure, ControlAvailability, RgbaPixels, StandInControl, StandInControlAction,

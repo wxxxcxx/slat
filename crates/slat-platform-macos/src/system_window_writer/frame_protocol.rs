@@ -75,15 +75,11 @@ pub(crate) const LANDING_VERIFY_ATTEMPTS: u8 = 2;
 /// pass's judgement.
 pub(crate) fn deviating_axes(target: Rect, observed: Rect, axes: WriteAxes) -> Option<WriteAxes> {
     let origin_off = !matches!(axes, WriteAxes::SizeOnly)
-        && ((target.origin.x - observed.origin.x).abs()
-            > slat_platform_api::legacy::ORIGIN_TOLERANCE
-            || (target.origin.y - observed.origin.y).abs()
-                > slat_platform_api::legacy::ORIGIN_TOLERANCE);
+        && ((target.origin.x - observed.origin.x).abs() > slat_core::ORIGIN_TOLERANCE
+            || (target.origin.y - observed.origin.y).abs() > slat_core::ORIGIN_TOLERANCE);
     let size_off = !matches!(axes, WriteAxes::PositionOnly)
-        && ((target.size.width - observed.size.width).abs()
-            > slat_platform_api::legacy::SIZE_TOLERANCE
-            || (target.size.height - observed.size.height).abs()
-                > slat_platform_api::legacy::SIZE_TOLERANCE);
+        && ((target.size.width - observed.size.width).abs() > slat_core::SIZE_TOLERANCE
+            || (target.size.height - observed.size.height).abs() > slat_core::SIZE_TOLERANCE);
     match (origin_off, size_off) {
         (true, true) => Some(WriteAxes::Full),
         (true, false) => Some(WriteAxes::PositionOnly),

@@ -1,4 +1,5 @@
-use crate::legacy::{ContainerTree, LogicalWindowId, Rect, SpaceId};
+use crate::legacy::{LogicalWindowId, Rect, SpaceId};
+use slat_core::ContainerTree;
 use slat_core::{BackdropConfig, BackdropStateConfig};
 use slat_platform_api::{BackdropState, BackdropSurface, BackdropSurfaceKey};
 use std::collections::{BTreeMap, BTreeSet};

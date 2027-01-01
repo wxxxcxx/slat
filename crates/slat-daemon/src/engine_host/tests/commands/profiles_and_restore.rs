@@ -11,7 +11,7 @@ fn scripted_desktop_restores_only_the_profile_and_rebuilds_chain_order_from_the_
     ));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let store = crate::profile_store::SlotProfileStore::at(&path);
-    let expected_profile = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.3]).unwrap();
+    let expected_profile = slat_core::SlotProfile::from_ratios(vec![0.3]).unwrap();
     store
         .save(&std::collections::BTreeMap::from([(
             SpaceId(1),
@@ -109,7 +109,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     drop(writes);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
-        &[0.25, slat_platform_api::legacy::DEFAULT_SLOT_RATIO]
+        &[0.25, slat_core::DEFAULT_SLOT_RATIO]
     );
 
     let writes_before_reset = writer.writes().borrow().len();
@@ -122,7 +122,7 @@ fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
     assert!(writer.writes().borrow().len() > writes_before_reset);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
-        &[slat_platform_api::legacy::DEFAULT_SLOT_RATIO; 2]
+        &[slat_core::DEFAULT_SLOT_RATIO; 2]
     );
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
@@ -188,8 +188,8 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    let one = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.2]).unwrap();
-    let two = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.7]).unwrap();
+    let one = slat_core::SlotProfile::from_ratios(vec![0.2]).unwrap();
+    let two = slat_core::SlotProfile::from_ratios(vec![0.7]).unwrap();
     crate::profile_store::SlotProfileStore::at(&path)
         .save(&std::collections::BTreeMap::from([
             (SpaceId(1), one.clone()),
@@ -396,7 +396,7 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
     let mut host =
         host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
     host.start();
-    let profile = slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
+    let profile = slat_core::SlotProfile::from_ratios(vec![0.3, 0.4]).unwrap();
     host.spaces.set_slot_profile(SpaceId(1), profile.clone());
     host.note_focus_event(Some(WindowId(2)));
     scripted_focus(&desktop, Some(WindowId(2)));

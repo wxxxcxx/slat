@@ -4,9 +4,9 @@ use super::panel_hit::{
 };
 use crate::*;
 use objc2_app_kit::NSScreen;
+use slat_core::SplitOrientation;
 use slat_platform_api::legacy::{
     InteractionPresentationSpec, NodeId, ProcessId, SplitDividerState, SplitHandlePlacement,
-    SplitOrientation,
 };
 use slat_platform_macos::SystemInteraction;
 

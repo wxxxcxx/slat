@@ -7,9 +7,10 @@
 //! reveal machine) on its side.
 
 use crate::legacy::{
-    ContainerTree, InteractionPresentationSpec, LogicalWindowId, Point, ProcessId, Rect, Size,
-    Window, WindowLayer, ids::legacy_surface_to_logical,
+    InteractionPresentationSpec, LogicalWindowId, Point, ProcessId, Rect, Size, Window,
+    WindowLayer, ids::legacy_surface_to_logical,
 };
+use slat_core::ContainerTree;
 
 /// The tiled Slot the pointer hovers, or `None` when it hovers no tiled Slot.
 ///

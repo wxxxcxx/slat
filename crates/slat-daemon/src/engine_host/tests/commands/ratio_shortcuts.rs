@@ -82,7 +82,7 @@ fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
     );
     let inverted = store.load().profiles[&SpaceId(1)].ratio(1);
     assert!(
-        (inverted - (slat_platform_api::legacy::DEFAULT_SLOT_RATIO - 0.05)).abs() < 1e-12,
+        (inverted - (slat_core::DEFAULT_SLOT_RATIO - 0.05)).abs() < 1e-12,
         "growing the last window's share must store the complement, got {inverted}"
     );
 
@@ -164,7 +164,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     assert!((constrained_frame.size.width - 350.0).abs() < 1e-9);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
-        &[0.25, slat_platform_api::legacy::DEFAULT_SLOT_RATIO]
+        &[0.25, slat_core::DEFAULT_SLOT_RATIO]
     );
 
     let visible = host.target_display().unwrap().visible_frame;

@@ -4,9 +4,10 @@ use super::super::reconcile::{LayoutMemory, MismatchProgress, emit_window_error,
 use super::super::report::LayoutWindowReason;
 use super::super::transitions::FrameTransition;
 use crate::legacy::{
-    ContainerTree, DiagnosticsReporting, LogicalWindowId, Rect, WindowLimits, WindowReading,
-    WriteAxes, ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LogicalWindowId, Rect, WindowLimits, WindowReading, WriteAxes,
+    ids::legacy_logical_to_surface,
 };
+use slat_core::ContainerTree;
 use slat_core::LayoutConfig;
 use std::collections::HashMap;
 use std::time::Instant;

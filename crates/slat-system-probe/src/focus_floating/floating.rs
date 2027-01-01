@@ -110,7 +110,7 @@ pub(crate) fn probe_floating(
             FocusOwner::Tiling(as_logical(window_a)),
         ),
         EngineCommandResult::ToggledFloating {
-            layer: Some(slat_platform_api::legacy::WindowClass::Floating)
+            layer: Some(slat_core::WindowClass::Floating)
         }
     ) {
         return Err(ProbeFailure::Failed(
@@ -141,7 +141,7 @@ pub(crate) fn probe_floating(
     if !matches!(
         back_to_tree,
         EngineCommandResult::ToggledFloating {
-            layer: Some(slat_platform_api::legacy::WindowClass::Tiled)
+            layer: Some(slat_core::WindowClass::Tiled)
         }
     ) || restored.floating_layer().contains(as_logical(window_a))
         || !restored

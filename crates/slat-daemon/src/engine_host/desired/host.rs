@@ -257,7 +257,7 @@ where
             if entry.suspended_unstable.is_some() {
                 return false;
             }
-            if !slat_platform_api::legacy::rectangles_within_tolerance(entry.frame, observed) {
+            if !slat_core::rectangles_within_tolerance(entry.frame, observed) {
                 return false;
             }
         }

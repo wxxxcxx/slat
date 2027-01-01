@@ -10,8 +10,9 @@
 //! testable without AppKit; [`super::split`] only applies the results to
 //! `CALayer`s.
 
+use slat_core::SplitOrientation;
 use slat_platform_api::legacy::{
-    Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement, SplitOrientation,
+    Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement,
     divider_line_thickness, divider_pill_length, divider_rect,
 };
 
@@ -224,7 +225,8 @@ mod tests {
         visible_segments,
     };
     use slat_core::PresentationColor;
-    use slat_platform_api::legacy::{NodeId, Rect, SplitHandlePlacement, SplitOrientation};
+    use slat_core::SplitOrientation;
+    use slat_platform_api::legacy::{NodeId, Rect, SplitHandlePlacement};
     use slat_platform_api::legacy::{SplitDividerPresentationSpec, SplitDividerState};
 
     fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {

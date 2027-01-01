@@ -6,9 +6,9 @@ use super::divider::key_of;
 use super::read::HandleFrameReading;
 use super::reveal::OverlayReveal;
 use super::{Gesture, RevealChange, RevealContext, RevealUpdate};
+use slat_core::SplitOrientation;
 use slat_platform_api::legacy::{
-    NodeId, Point, ReadError, Rect, SpaceId, SplitDividerState, SplitHandlePlacement,
-    SplitOrientation, Window,
+    NodeId, Point, ReadError, Rect, SpaceId, SplitDividerState, SplitHandlePlacement, Window,
 };
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};

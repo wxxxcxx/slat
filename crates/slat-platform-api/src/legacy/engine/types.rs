@@ -1,7 +1,8 @@
 use crate::legacy::{
     ContainerSwapOutcome, FocusCommand, FocusDirection, FocusOwner, LayoutRatioAction,
-    LogicalWindowId, WindowClass,
+    LogicalWindowId,
 };
+use slat_core::WindowClass;
 use slat_core::{SlotProfileEditOutcome, WindowInsertError};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

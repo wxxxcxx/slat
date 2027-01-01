@@ -1,6 +1,7 @@
 use super::support::{apply_interactive_layout, fixture, run};
 use crate::legacy::layout::{LayoutEffect, LayoutMemory, LayoutMemoryExt, evaluate_layout_effect};
-use crate::legacy::{ContainerTree, LogicalWindowId, Rect, StandInContent, WindowLimits};
+use crate::legacy::{LogicalWindowId, Rect, StandInContent, WindowLimits};
+use slat_core::ContainerTree;
 use slat_core::{LayoutConfig, LayoutPadding};
 
 #[test]

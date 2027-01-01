@@ -1,11 +1,12 @@
 use super::EngineDesktop;
 use super::{APPEARED_WRITE_CONFIRM_DELAY, ParkedRescue, describe_rect, frames_close};
 use super::{EngineHost, MaximizeExitAttempt};
+use slat_core::WindowClass;
 use slat_engine::{ManualReconcileOutcome, ObservationDirtyReason};
 use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, LogicalWindowId,
-    PauseReason, Reach, SpaceId, SystemEvent, WindowClass, WindowFactChange, WindowId,
-    WindowWriteError, WindowWriting, WriteAxes, WriteIntent, WriteKind,
+    PauseReason, Reach, SpaceId, SystemEvent, WindowFactChange, WindowId, WindowWriteError,
+    WindowWriting, WriteAxes, WriteIntent, WriteKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};

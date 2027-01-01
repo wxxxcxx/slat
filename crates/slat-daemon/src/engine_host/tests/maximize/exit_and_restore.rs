@@ -152,7 +152,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
         "the constrained target is parked offscreen: {parked:?}"
     );
     assert!(
-        !slat_platform_api::legacy::rectangles_within_tolerance(slot, parked),
+        !slat_core::rectangles_within_tolerance(slot, parked),
         "the target never lands in the slot it cannot fit"
     );
     let writes = world
@@ -172,7 +172,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
         presented
             .iter()
             .any(|(window_id, rect, _)| *window_id == LogicalWindowId(1)
-                && slat_platform_api::legacy::rectangles_within_tolerance(slot, *rect)),
+                && slat_core::rectangles_within_tolerance(slot, *rect)),
         "the cover takes the slot the real window cannot occupy"
     );
     assert!(

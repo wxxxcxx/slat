@@ -46,7 +46,7 @@ pub fn maximize_window_disposition(live: &LiveWindow) -> MaximizeWindowDispositi
         return MaximizeWindowDisposition::LeaveVisible;
     }
     if live.is_standard_window() {
-        MaximizeWindowDisposition::Park
+        MaximizeWindowDisposition::Offscreen
     } else {
         MaximizeWindowDisposition::LeaveVisible
     }

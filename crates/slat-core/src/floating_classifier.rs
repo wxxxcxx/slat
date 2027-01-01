@@ -55,7 +55,7 @@ impl WindowClassifier {
 /// interact with them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaximizeWindowDisposition {
-    Park,
+    Offscreen,
     LeaveVisible,
 }
 

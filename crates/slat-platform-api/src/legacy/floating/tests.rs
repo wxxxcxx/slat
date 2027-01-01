@@ -63,7 +63,7 @@ fn maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible() {
     };
     assert_eq!(
         maximize_window_disposition(&live),
-        MaximizeWindowDisposition::Park
+        MaximizeWindowDisposition::Offscreen
     );
     for subrole in [DIALOG_SUBROLE, SYSTEM_DIALOG_SUBROLE, SHEET_SUBROLE] {
         live.subrole = Some(subrole.into());
@@ -99,7 +99,7 @@ fn maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible() {
     live.window.is_on_screen = false;
     assert_eq!(
         maximize_window_disposition(&live),
-        MaximizeWindowDisposition::Park,
+        MaximizeWindowDisposition::Offscreen,
         "an already-parked window stays the same idempotent target"
     );
     live.window.is_on_screen = true;

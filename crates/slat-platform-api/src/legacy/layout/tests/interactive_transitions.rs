@@ -4,9 +4,8 @@ use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, apply_interactive_layout_with_presentation,
     apply_interactive_preview_with_transitions,
 };
-use crate::legacy::{
-    ContainerNode, InstantPresentation, LogicalWindowId, Rect, Size, WindowLimits,
-};
+use crate::legacy::{InstantPresentation, LogicalWindowId, Rect, Size, WindowLimits};
+use slat_core::ContainerNode;
 use slat_core::OffscreenCorner;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

@@ -1,9 +1,10 @@
 use super::apply::apply_settled_preview_confirming;
 use super::preview::{preview_settled_layout, preview_settled_targets};
 use crate::legacy::{
-    ContainerTree, DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts,
-    PresentationBegin, Rect, StandInPresenter, WindowReading, WindowWriting,
+    DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts, PresentationBegin, Rect,
+    StandInPresenter, WindowReading, WindowWriting,
 };
+use slat_core::ContainerTree;
 use slat_core::LayoutConfig;
 use std::collections::HashMap;
 use std::time::Instant;

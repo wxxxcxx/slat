@@ -107,9 +107,9 @@ fn a_clamped_window_stays_stopped_when_the_readback_only_jitters() {
         .get_mut(&id)
         .unwrap()
         .frame = Some(Rect::new(
-        target.origin.x + crate::legacy::layout::ORIGIN_TOLERANCE - 0.5,
+        target.origin.x + slat_core::ORIGIN_TOLERANCE - 0.5,
         target.origin.y,
-        930.0 + crate::legacy::layout::SIZE_TOLERANCE - 0.5,
+        930.0 + slat_core::SIZE_TOLERANCE - 0.5,
         target.size.height,
     ));
     let report = run(&mut fixture, &mut memory);
@@ -267,35 +267,19 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
     let size = crate::legacy::Size::new(400.0, 300.0);
     let screen = Rect::new(10.0, 20.0, 1000.0, 800.0);
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            slat_core::OffscreenCorner::BottomRight
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::BottomRight),
         Rect::new(1009.0, 819.0, 400.0, 300.0)
     );
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            slat_core::OffscreenCorner::BottomLeft
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::BottomLeft),
         Rect::new(-389.0, 819.0, 400.0, 300.0)
     );
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            slat_core::OffscreenCorner::Right
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::Right),
         Rect::new(1009.0, 270.0, 400.0, 300.0)
     );
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            slat_core::OffscreenCorner::Left
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::Left),
         Rect::new(-389.0, 270.0, 400.0, 300.0)
     );
 }

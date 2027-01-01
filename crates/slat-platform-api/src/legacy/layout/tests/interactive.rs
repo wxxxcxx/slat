@@ -3,7 +3,8 @@ use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, preview_interactive_layout,
     preview_settled_layout,
 };
-use crate::legacy::{ContainerNode, LogicalWindowId, Rect, Size, StandInContent, WindowLimits};
+use crate::legacy::{LogicalWindowId, Rect, Size, StandInContent, WindowLimits};
+use slat_core::ContainerNode;
 use std::collections::HashMap;
 use std::time::Instant;
 

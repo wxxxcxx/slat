@@ -20,19 +20,19 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
 }
 
 fn container_json(
-    node: &slat_platform_api::legacy::ContainerNode,
+    node: &slat_core::ContainerNode,
     focus_owner: FocusOwner,
     resolve_surface: &impl Fn(LogicalWindowId) -> Option<u32>,
 ) -> serde_json::Value {
     let container_id = ContainerId::tiling(node.id()).to_string();
     match node {
-        slat_platform_api::legacy::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
+        slat_core::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
             "containerId": container_id,
             "kind": "leaf",
             "windowId": resolve_surface(*window_id).map(|id| id.to_string()),
             "focused": focus_owner == FocusOwner::Tiling(*window_id),
         }),
-        slat_platform_api::legacy::ContainerNode::Split {
+        slat_core::ContainerNode::Split {
             orientation,
             children,
             ratios,
@@ -41,8 +41,8 @@ fn container_json(
             "containerId": container_id,
             "kind": "split",
             "orientation": match orientation {
-                slat_platform_api::legacy::SplitOrientation::Horizontal => "horizontal",
-                slat_platform_api::legacy::SplitOrientation::Vertical => "vertical",
+                slat_core::SplitOrientation::Horizontal => "horizontal",
+                slat_core::SplitOrientation::Vertical => "vertical",
             },
             "ratios": ratios,
             "focused": false,

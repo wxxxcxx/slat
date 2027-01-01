@@ -78,9 +78,7 @@ where
                         .is_some_and(|surface| window.id == surface)
                 })
                 .and_then(|window| window.cg_bounds);
-            if !actual.is_some_and(|actual| {
-                slat_platform_api::legacy::rectangles_within_tolerance(frame, actual)
-            }) {
+            if !actual.is_some_and(|actual| slat_core::rectangles_within_tolerance(frame, actual)) {
                 self.retry_exit_layout();
                 return;
             }

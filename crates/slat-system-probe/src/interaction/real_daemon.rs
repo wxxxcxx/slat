@@ -9,7 +9,8 @@ use crate::restore_probes::{
     wait_for_log_stage,
 };
 use crate::*;
-use slat_platform_api::legacy::{SplitHandlePlacement, SplitOrientation, WindowId};
+use slat_core::SplitOrientation;
+use slat_platform_api::legacy::{SplitHandlePlacement, WindowId};
 
 /// Pick a point on the split handle's long axis away from the centre, where a
 /// child Slot's top-centred Slot Drag Handle can overlap a vertical divider.

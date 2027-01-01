@@ -3,7 +3,8 @@ use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
     apply_maximize_exit_placements, apply_maximize_layout, maximize_target_rect,
 };
-use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
+use crate::legacy::{LogicalWindowId, Rect, WindowLimits};
+use slat_core::ContainerTree;
 use slat_core::{LayoutConfig, LayoutPadding};
 use std::collections::BTreeMap;
 
@@ -55,7 +56,7 @@ fn animated_maximize_fixture(
     memory.record_applied(
         ids[1],
         LayoutEffect::ParkedRealWindow {
-            offscreen_rect: crate::legacy::layout::calculate_offscreen_rect(
+            offscreen_rect: slat_core::calculate_offscreen_rect(
                 crate::legacy::Size::new(640.0, 480.0),
                 screen,
                 slat_core::OffscreenCorner::BottomRight,
@@ -228,7 +229,7 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
         .size;
     assert_eq!(
         fixture.state.borrow().windows[&ids[1]].frame,
-        Some(crate::legacy::layout::calculate_offscreen_rect(
+        Some(slat_core::calculate_offscreen_rect(
             other_size,
             screen,
             slat_core::OffscreenCorner::BottomRight,
@@ -270,7 +271,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         &mut fixture.standins,
     );
 
-    let target_park = crate::legacy::layout::calculate_offscreen_rect(
+    let target_park = slat_core::calculate_offscreen_rect(
         target_from.size,
         screen,
         slat_core::OffscreenCorner::BottomRight,
@@ -306,7 +307,7 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         .frame
         .expect("other window had a frame")
         .size;
-    let expected_park = crate::legacy::layout::calculate_offscreen_rect(
+    let expected_park = slat_core::calculate_offscreen_rect(
         other_size,
         screen,
         slat_core::OffscreenCorner::BottomRight,

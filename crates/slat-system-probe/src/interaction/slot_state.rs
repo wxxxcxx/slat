@@ -3,11 +3,11 @@ use super::tree_and_profiles::{tree_ratios, tree_window_ids};
 use crate::focus_floating_probes::live_frame;
 use crate::restore_probes::send_probe_rpc;
 use crate::*;
+use slat_core::{ContainerNode, ContainerTree, SplitOrientation};
 use slat_core::{LayoutConfig, SlotDragState};
 use slat_platform_api::legacy::{
-    ContainerId, ContainerNode, ContainerTree, InteractionPresentationSpec,
-    SlotDragHandlePlacement, SlotDragStateExt, SpaceId, SplitHandlePlacement, SplitOrientation,
-    WindowId, evaluate_placement_with_limits, placement_label,
+    ContainerId, InteractionPresentationSpec, SlotDragHandlePlacement, SlotDragStateExt, SpaceId,
+    SplitHandlePlacement, WindowId, evaluate_placement_with_limits, placement_label,
 };
 
 /// The `layoutTransitionAnimation` value the probe's daemon config selects:

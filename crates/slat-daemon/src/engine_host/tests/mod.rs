@@ -11,6 +11,7 @@ use slat_core::{
     FloatingMoveOutcome, GeometryOutcome, LayoutConfig, RescueOutcome, SlotDragState,
     frame_is_visible, is_offscreen,
 };
+use slat_core::{SplitOrientation, WindowClass};
 use slat_engine::{ManualReconcileOutcome, ReconcileGate};
 use slat_platform_api::legacy::KnownSpacesExt;
 use slat_platform_api::legacy::LayoutMemoryExt;
@@ -25,13 +26,13 @@ use slat_platform_api::legacy::{
     PointerWriting, PresentationBegin, PresentationDecision, ProcessId, Reach, ReadError, Rect,
     Rect as DomainRect, RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet,
     RuleSpaceTarget, SlotDragStateExt, SnapshotTarget, SpaceId, SpaceInfo,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
     StageManagerObservation, StageManagerObserving, StandIn, StandInContent, StandInControl,
     StandInControlCapabilities, StandInControlState, StandInControlsPresentation, StandInPresenter,
-    TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowRule, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
+    TitlePattern, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowLimits, WindowObservationFailure, WindowObserving, WindowReading, WindowRule,
+    WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, WriteIntent, WriteKind,
 };
 use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use slat_testkit::{

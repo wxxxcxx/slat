@@ -44,9 +44,6 @@ pub use settled::{
     apply_settled_layout_with_transitions, apply_settled_preview_with_transitions,
     apply_settled_targets_with_transitions,
 };
-pub use slat_core::{
-    ORIGIN_TOLERANCE, SIZE_TOLERANCE, calculate_offscreen_rect, rectangles_within_tolerance,
-};
 pub use transitions::{
     FrameTransition, InterruptibleLayoutPresentation, TransitionInterruption, cover_transition,
     land_transition_window, land_transition_window_off_space,

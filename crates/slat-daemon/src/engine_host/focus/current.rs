@@ -310,7 +310,7 @@ where
             // runs, so it is the one unmanaged focus a command may act on.
             let adopts_ignored = matches!(command, EngineCommand::ToggleFloating)
                 && self.spaces.rule_class_override(logical)
-                    == Some(slat_platform_api::legacy::WindowClass::Ignored);
+                    == Some(slat_core::WindowClass::Ignored);
             if adopts_ignored || matches!(command, EngineCommand::Focus { .. }) {
                 self.focus_guard.note_command_focus_read();
                 return Some(FocusOwner::None);

@@ -125,13 +125,10 @@ pub(crate) fn wait_for_settled_live_frame(
 }
 
 pub(crate) fn frame_matches(actual: Rect, expected: Rect) -> bool {
-    (actual.origin.x - expected.origin.x).abs() <= slat_platform_api::legacy::ORIGIN_TOLERANCE
-        && (actual.origin.y - expected.origin.y).abs()
-            <= slat_platform_api::legacy::ORIGIN_TOLERANCE
-        && (actual.size.width - expected.size.width).abs()
-            <= slat_platform_api::legacy::SIZE_TOLERANCE
-        && (actual.size.height - expected.size.height).abs()
-            <= slat_platform_api::legacy::SIZE_TOLERANCE
+    (actual.origin.x - expected.origin.x).abs() <= slat_core::ORIGIN_TOLERANCE
+        && (actual.origin.y - expected.origin.y).abs() <= slat_core::ORIGIN_TOLERANCE
+        && (actual.size.width - expected.size.width).abs() <= slat_core::SIZE_TOLERANCE
+        && (actual.size.height - expected.size.height).abs() <= slat_core::SIZE_TOLERANCE
 }
 
 /// Observe the live frame until `accept` holds, or the settle timeout expires.

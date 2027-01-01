@@ -243,15 +243,15 @@ fn the_pause_scene_pairs_the_headline_with_its_reason() {
 #[test]
 fn the_layer_scene_names_the_layer_the_window_now_has() {
     assert_eq!(
-        ToastText::window_layer(crate::legacy::WindowClass::Floating),
+        ToastText::window_layer(slat_core::WindowClass::Floating),
         Some(ToastText::new(TOAST_FLOATING))
     );
     assert_eq!(
-        ToastText::window_layer(crate::legacy::WindowClass::Tiled),
+        ToastText::window_layer(slat_core::WindowClass::Tiled),
         Some(ToastText::new(TOAST_TILING))
     );
     assert_eq!(
-        ToastText::window_layer(crate::legacy::WindowClass::Ignored),
+        ToastText::window_layer(slat_core::WindowClass::Ignored),
         None,
         "an ignored window never changed layer"
     );

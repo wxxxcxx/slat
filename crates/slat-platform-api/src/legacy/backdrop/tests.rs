@@ -2,10 +2,9 @@ use super::{
     BackdropCandidates, BackdropSurface, BackdropSurfaceKey, backdrop_surfaces,
     route_backdrop_surfaces, surface_window,
 };
-use crate::legacy::{
-    BackdropState, ContainerNode, ContainerTree, LogicalWindowId, NodeId, Rect, SplitOrientation,
-};
+use crate::legacy::{BackdropState, LogicalWindowId, NodeId, Rect};
 use slat_core::{BackdropColor, BackdropConfig, LayoutConfig, LayoutPadding, PresentationColor};
+use slat_core::{ContainerNode, ContainerTree, SplitOrientation};
 
 fn tree() -> ContainerTree {
     let root = ContainerNode::split(

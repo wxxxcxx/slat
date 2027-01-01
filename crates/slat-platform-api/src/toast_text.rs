@@ -6,7 +6,8 @@
 
 use super::ToastLevel;
 use super::{ToastColor, ToastPosition, ToastShadowSpec, ToastStrokeSpec};
-use crate::legacy::{PauseReason, WindowClass};
+use crate::legacy::PauseReason;
+use slat_core::WindowClass;
 
 /// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 2–6). The
 /// copy lives here so the daemon never composes a sentence.

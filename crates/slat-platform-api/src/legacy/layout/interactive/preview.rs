@@ -5,9 +5,10 @@ use super::super::report::LayoutPassReport;
 use super::super::transitions::FrameTransition;
 use super::apply::apply_interactive_preview_with_transitions;
 use crate::legacy::{
-    ContainerTree, DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts,
-    PresentationBegin, Rect, StandInPresenter, WindowReading, WindowWriting,
+    DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts, PresentationBegin, Rect,
+    StandInPresenter, WindowReading, WindowWriting,
 };
+use slat_core::ContainerTree;
 use std::collections::{BTreeSet, HashMap};
 
 /// One leaf window's outcome from the shared interactive geometry pass.

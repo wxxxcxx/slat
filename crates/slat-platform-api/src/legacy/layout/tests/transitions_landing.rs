@@ -338,7 +338,7 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
     // Item #164: the unpark arm moves the parked window off screen at the
     // landing size, then the placement writes the real frame; only then does
     // the stand-in retreat.
-    let parked_at = crate::legacy::layout::calculate_offscreen_rect(
+    let parked_at = slat_core::calculate_offscreen_rect(
         frame.size,
         fixture.screen,
         fixture.tree.config.offscreen_corner,

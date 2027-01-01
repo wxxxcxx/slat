@@ -154,12 +154,12 @@ pub(super) fn finish_effect(
 }
 
 /// Whether two frames disagree beyond their per-axis tolerances
-/// ([`crate::legacy::ORIGIN_TOLERANCE`], [`crate::legacy::SIZE_TOLERANCE`]).
+/// ([`slat_core::ORIGIN_TOLERANCE`], [`slat_core::SIZE_TOLERANCE`]).
 fn axes_off(from: Rect, to: Rect) -> (bool, bool) {
-    let origin_off = (from.origin.x - to.origin.x).abs() > crate::legacy::ORIGIN_TOLERANCE
-        || (from.origin.y - to.origin.y).abs() > crate::legacy::ORIGIN_TOLERANCE;
-    let size_off = (from.size.width - to.size.width).abs() > crate::legacy::SIZE_TOLERANCE
-        || (from.size.height - to.size.height).abs() > crate::legacy::SIZE_TOLERANCE;
+    let origin_off = (from.origin.x - to.origin.x).abs() > slat_core::ORIGIN_TOLERANCE
+        || (from.origin.y - to.origin.y).abs() > slat_core::ORIGIN_TOLERANCE;
+    let size_off = (from.size.width - to.size.width).abs() > slat_core::SIZE_TOLERANCE
+        || (from.size.height - to.size.height).abs() > slat_core::SIZE_TOLERANCE;
     (origin_off, size_off)
 }
 

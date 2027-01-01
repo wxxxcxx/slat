@@ -1,6 +1,7 @@
 //! Focus ownership, navigation commands, hit testing, and backdrop placement.
 
-use crate::legacy::{ContainerTree, NodeId, Point, Rect};
+use crate::legacy::{NodeId, Point, Rect};
+use slat_core::ContainerTree;
 pub use slat_core::{FocusCommand, FocusDirection, FocusOwner};
 
 /// Redraw a surface only when it moved, or when the platform window is not
@@ -30,9 +31,8 @@ pub fn container_under_point(
 #[cfg(test)]
 mod tests {
     use super::{FocusCommand, FocusOwner, container_under_point, needs_placement};
-    use crate::legacy::{
-        ContainerNode, ContainerTree, LogicalWindowId, NodeId, Point, Rect, SplitOrientation,
-    };
+    use crate::legacy::{LogicalWindowId, NodeId, Point, Rect};
+    use slat_core::{ContainerNode, ContainerTree, SplitOrientation};
     use slat_core::{LayoutConfig, LayoutPadding};
 
     fn tree() -> (ContainerTree, NodeId, NodeId, NodeId) {

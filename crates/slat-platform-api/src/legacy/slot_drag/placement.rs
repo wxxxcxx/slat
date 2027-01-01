@@ -1,8 +1,9 @@
 //! Presentation adaptation over the pure core Slot Drag handle geometry.
 
 use crate::legacy::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LogicalWindowId, Rect, Size, SpaceId,
+    FocusOwner, InteractionPresentationSpec, LogicalWindowId, Rect, Size, SpaceId,
 };
+use slat_core::ContainerTree;
 use slat_core::SlotDragState;
 
 pub use slat_platform_api::SlotDragHandlePlacement;

@@ -51,7 +51,7 @@ pub struct StandInLandingFacts<'a> {
 /// Every check must pass for [`StandInLanding::Hide`]. The first failure —
 /// including an unreadable fact — returns [`StandInLanding::KeepShown`].
 pub fn stand_in_landing(facts: &StandInLandingFacts<'_>) -> StandInLanding {
-    use crate::legacy::layout::rectangles_within_tolerance;
+    use slat_core::rectangles_within_tolerance;
 
     if facts.write != StandInWrite::Written {
         return StandInLanding::KeepShown;

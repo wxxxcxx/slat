@@ -3,9 +3,8 @@
 use super::{
     PointerCursor, SplitHandleDrag, SplitHandlePlacement, split_handle_at, split_handle_placements,
 };
-use crate::legacy::{
-    ContainerNode, ContainerTree, NodeId, Point, Rect, SpaceId, SplitDividerState, SplitOrientation,
-};
+use crate::legacy::{NodeId, Point, Rect, SpaceId, SplitDividerState};
+use slat_core::{ContainerNode, ContainerTree, SplitOrientation};
 use slat_core::{LayoutConfig, LayoutPadding};
 
 fn split_tree() -> ContainerTree {

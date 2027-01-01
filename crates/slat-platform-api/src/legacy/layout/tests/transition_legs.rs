@@ -7,10 +7,10 @@ use super::support::fixture;
 use super::transition_support::{animated, command_pass, hand_preview, write_entry};
 use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowStatus, apply_settled_preview_with_transitions,
-    calculate_offscreen_rect,
 };
 use crate::legacy::{InstantPresentation, LogicalWindowId, Rect, WindowLimits};
 use slat_core::OffscreenCorner;
+use slat_core::calculate_offscreen_rect;
 use std::collections::BTreeMap;
 
 /// A park write is instant at the shared landing sink.
@@ -104,7 +104,7 @@ fn an_unpack_landing_is_instant_whatever_the_pass_intended() {
     let _ = report.window_results.first().expect("the unpack reported");
     // Item #164: the landing's park arm moves the window off the visible area
     // at the target size before the placement brings it on screen.
-    let park_at = crate::legacy::layout::calculate_offscreen_rect(
+    let park_at = slat_core::calculate_offscreen_rect(
         target.size,
         screen,
         slat_core::OffscreenCorner::BottomRight,
@@ -184,7 +184,7 @@ fn a_settled_unpark_moves_the_window_off_screen_before_resizing_it() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    let parked = crate::legacy::layout::calculate_offscreen_rect(
+    let parked = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
         fixture.tree.config.offscreen_corner,

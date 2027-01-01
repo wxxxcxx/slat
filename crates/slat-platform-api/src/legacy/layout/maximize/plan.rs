@@ -6,7 +6,8 @@ use super::super::containment::evaluate_layout_effect;
 use super::super::effect::LayoutEffect;
 use super::super::reconcile::LayoutMemory;
 use super::exit_placements::MaximizeExitPlacement;
-use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
+use crate::legacy::{LogicalWindowId, Rect, WindowLimits};
+use slat_core::ContainerTree;
 use slat_core::{MaximizeExit, MaximizeLayer};
 
 /// Engine truth inputs for [`plan_maximize_exit_placements`].

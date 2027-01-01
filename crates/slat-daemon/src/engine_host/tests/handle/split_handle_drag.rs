@@ -86,7 +86,7 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         .profiles
         .get(&SpaceId(1))
         .expect("successful handle release writes the profile");
-    assert!(profile.ratio(0) > slat_platform_api::legacy::DEFAULT_SLOT_RATIO);
+    assert!(profile.ratio(0) > slat_core::DEFAULT_SLOT_RATIO);
     assert_eq!(
         host.execute(EngineCommand::UndoSlotProfileReset),
         EngineCommandResult::SlotProfileEdited {
@@ -271,7 +271,7 @@ fn canceled_handle_gesture_restores_the_pre_drag_ratio_without_persisting() {
 
     assert_eq!(
         current_view(&host.spaces).slot_profile().ratio(0),
-        slat_platform_api::legacy::DEFAULT_SLOT_RATIO,
+        slat_core::DEFAULT_SLOT_RATIO,
         "cancel restores the pre-drag profile"
     );
     assert!(
@@ -399,15 +399,11 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
     // A second Known Space whose split sits at a quarter of the visible frame:
     // the same pointer is over its handle and over the background Space's first
     // window, so only a projection read of the current Space can find it.
-    let first = slat_platform_api::legacy::ContainerNode::leaf(
-        slat_platform_api::legacy::NodeId(21),
-        LogicalWindowId(3),
-    );
-    let second = slat_platform_api::legacy::ContainerNode::leaf(
-        slat_platform_api::legacy::NodeId(22),
-        LogicalWindowId(4),
-    );
-    let current_root = slat_platform_api::legacy::ContainerNode::split(
+    let first =
+        slat_core::ContainerNode::leaf(slat_platform_api::legacy::NodeId(21), LogicalWindowId(3));
+    let second =
+        slat_core::ContainerNode::leaf(slat_platform_api::legacy::NodeId(22), LogicalWindowId(4));
+    let current_root = slat_core::ContainerNode::split(
         slat_platform_api::legacy::NodeId(23),
         SplitOrientation::Horizontal,
         vec![first, second],
@@ -503,8 +499,7 @@ fn follow_host(
                 .is_some_and(|node| node.all_leaves().len() == 2)
         })
         .expect("the two-window tree exposes one root Split handle");
-    let horizontal =
-        placement.orientation == slat_platform_api::legacy::SplitOrientation::Horizontal;
+    let horizontal = placement.orientation == slat_core::SplitOrientation::Horizontal;
     let handle_centre = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,

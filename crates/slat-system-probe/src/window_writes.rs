@@ -99,7 +99,7 @@ pub(crate) fn probe_window_writes(
     };
     request_write_until_applied(desktop, &writer, window_id, frame, "minimum-clamp")?;
     let clamped = observed_frame(desktop, window_id, "minimum-clamp")?;
-    if clamped.size.width + slat_platform_api::legacy::SIZE_TOLERANCE < MIN_SIZE {
+    if clamped.size.width + slat_core::SIZE_TOLERANCE < MIN_SIZE {
         return Err(ProbeFailure::Failed(format!(
             "system minimum clamp was not observed: {:?}",
             clamped.size

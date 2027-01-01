@@ -193,7 +193,7 @@ where
                         .and_then(|surface| self.desktop.live_window(surface).ok().flatten())
                         .is_some_and(|live| {
                             slat_platform_api::legacy::maximize_window_disposition(&live)
-                                == slat_core::MaximizeWindowDisposition::Park
+                                == slat_core::MaximizeWindowDisposition::Offscreen
                         })
                 });
             if !target_lost && !new_chain_window {

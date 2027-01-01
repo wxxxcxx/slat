@@ -9,9 +9,9 @@ use super::{SplitMembers, revealed_hot_zones};
 use objc2::rc::Retained;
 use objc2_core_foundation::CGPoint;
 use objc2_quartz_core::{CAGradientLayer, CALayer};
+use slat_core::SplitOrientation;
 use slat_platform_api::legacy::{
     InteractionPresentationSpec, NodeId, Rect, SpaceId, SplitDividerState, SplitHandlePlacement,
-    SplitOrientation,
 };
 
 fn placement(state: SplitDividerState, reachable: &[Rect]) -> SplitHandlePlacement {

@@ -1,9 +1,10 @@
 use super::support::{fixture, run};
 use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, evaluate_layout_effect, evaluate_placement_with_limits,
-    rectangles_within_tolerance,
 };
-use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
+use crate::legacy::{LogicalWindowId, Rect, WindowLimits};
+use slat_core::ContainerTree;
+use slat_core::rectangles_within_tolerance;
 use slat_core::{LayoutConfig, PlacementOutcome};
 
 #[test]

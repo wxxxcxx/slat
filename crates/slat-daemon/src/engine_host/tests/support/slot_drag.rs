@@ -7,23 +7,20 @@ use crate::test_support_ids::legacy_surface_to_logical;
 pub(crate) fn install_slot_drag_tree(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     windows: &[WindowId],
-) -> slat_platform_api::legacy::SlotProfile {
+) -> slat_core::SlotProfile {
     let config = current_view(&host.spaces).spine_tree().config;
-    let chain = slat_platform_api::legacy::WindowChain::from_entries(
+    let chain = slat_core::WindowChain::from_entries(
         windows
             .iter()
             .enumerate()
-            .map(
-                |(index, window_id)| slat_platform_api::legacy::WindowChainEntry {
-                    window_id: legacy_surface_to_logical(*window_id),
-                    first_seen_seq: index as u64,
-                },
-            )
+            .map(|(index, window_id)| slat_core::WindowChainEntry {
+                window_id: legacy_surface_to_logical(*window_id),
+                first_seen_seq: index as u64,
+            })
             .collect(),
     );
-    let profile =
-        slat_platform_api::legacy::SlotProfile::from_ratios(vec![0.31, 0.47, 0.59]).unwrap();
-    let tree = slat_platform_api::legacy::spine_tree(&chain, &profile, config);
+    let profile = slat_core::SlotProfile::from_ratios(vec![0.31, 0.47, 0.59]).unwrap();
+    let tree = slat_core::spine_tree(&chain, &profile, config);
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::current()

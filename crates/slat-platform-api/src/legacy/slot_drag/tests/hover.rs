@@ -4,9 +4,10 @@
 use super::super::{SlotDragStateExt, hovered_tiled_window};
 use crate::legacy::layout::LayoutMemory;
 use crate::legacy::{
-    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LogicalWindowId, NodeId,
-    Point, ProcessId, Rect, SlotProfile, SpaceId, SplitOrientation, Window, WindowLayer,
+    FocusOwner, InteractionPresentationSpec, LogicalWindowId, NodeId, Point, ProcessId, Rect,
+    SpaceId, Window, WindowLayer,
 };
+use slat_core::{ContainerNode, ContainerTree, SlotProfile, SplitOrientation};
 use slat_core::{LayoutConfig, Size, SlotDragContext, SlotDragState};
 
 fn tree() -> ContainerTree {

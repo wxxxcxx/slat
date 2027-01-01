@@ -1,9 +1,9 @@
-use super::{
-    DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
-};
 use crate::legacy::layout::{evaluate_layout_effect, evaluate_placement_with_limits};
 use crate::legacy::{LayoutEffect, LogicalWindowId, Rect, SpaceId};
-use slat_core::{LayoutConfig, LayoutPadding, PlacementOutcome};
+use slat_core::{
+    DEFAULT_SLOT_RATIO, LayoutConfig, LayoutPadding, PlacementOutcome, SlotProfile, WindowChain,
+    WindowChainEntry, spine_leaf_id, spine_tree,
+};
 
 fn config() -> LayoutConfig {
     LayoutConfig {
@@ -91,14 +91,14 @@ fn three_windows_alternate_horizontal_then_vertical() {
     let root = tree.root().unwrap();
     assert_eq!(
         root.orientation(),
-        Some(crate::legacy::SplitOrientation::Horizontal)
+        Some(slat_core::SplitOrientation::Horizontal)
     );
     assert!((root.ratios()[0] - 1.5).abs() < 1e-12);
     assert_eq!(root.ratios()[1], 1.0);
     let second = root.children()[1].clone();
     assert_eq!(
         second.orientation(),
-        Some(crate::legacy::SplitOrientation::Vertical)
+        Some(slat_core::SplitOrientation::Vertical)
     );
     assert!((second.ratios()[0] - (0.7 / 0.3)).abs() < 1e-12);
     assert_eq!(second.ratios()[1], 1.0);
@@ -192,10 +192,10 @@ fn five_windows_follow_the_slot_profile_and_depth_directions() {
     let root = tree.root().unwrap();
     let mut node = root;
     for (depth, orientation) in [
-        crate::legacy::SplitOrientation::Horizontal,
-        crate::legacy::SplitOrientation::Vertical,
-        crate::legacy::SplitOrientation::Horizontal,
-        crate::legacy::SplitOrientation::Vertical,
+        slat_core::SplitOrientation::Horizontal,
+        slat_core::SplitOrientation::Vertical,
+        slat_core::SplitOrientation::Horizontal,
+        slat_core::SplitOrientation::Vertical,
     ]
     .into_iter()
     .enumerate()
