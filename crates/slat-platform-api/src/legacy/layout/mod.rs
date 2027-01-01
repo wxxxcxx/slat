@@ -13,9 +13,8 @@ mod tests;
 mod transitions;
 
 pub use containment::{
-    ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, WindowTileState, accommodates,
-    calculate_offscreen_rect, evaluate_window_state, evaluate_window_state_with_frame,
-    planned_window_write, rectangles_within_tolerance,
+    PlannedWindowWrite, accommodates, evaluate_layout_effect, evaluate_placement_with_limits,
+    layout_effect_from_placement, placement_label, planned_window_write,
 };
 pub use effect::{LayoutEffect, classify_settle_write_axes};
 #[cfg(test)]
@@ -30,7 +29,9 @@ pub use maximize::{
     maximize_target_rect, maximized_border_rect, plan_maximize_exit_placements,
     push_out_rect_for_sibling,
 };
+#[cfg(test)]
 pub use reconcile::LayoutMemory;
+pub use reconcile::LayoutMemoryExt;
 #[cfg(test)]
 use reconcile::{CLAMPED_RETRY_LIMIT, MismatchProgress};
 pub use report::{

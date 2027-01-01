@@ -102,28 +102,25 @@ where
     /// Whether a matched global hotkey should be consumed. Maximize, the
     /// three native fullscreen actions, CloseWindow and QuitApp have
     /// conditional contracts; every other matched chord remains consumed.
-    pub(crate) fn hotkey_should_consume(
-        &self,
-        action: slat_platform_api::legacy::HotkeyAction,
-    ) -> bool {
-        if action == slat_platform_api::legacy::HotkeyAction::QuitApp {
+    pub(crate) fn hotkey_should_consume(&self, action: slat_core::HotkeyAction) -> bool {
+        if action == slat_core::HotkeyAction::QuitApp {
             // The frontmost application can be a menu-bar-only app without a
             // window, so the consume condition is AppKit's own answer.
             return matches!(self.desktop.frontmost_application(), Ok(Some(_)));
         }
         if matches!(
             action,
-            slat_platform_api::legacy::HotkeyAction::CloseWindow
-                | slat_platform_api::legacy::HotkeyAction::EnterFullscreen
-                | slat_platform_api::legacy::HotkeyAction::ExitFullscreen
-                | slat_platform_api::legacy::HotkeyAction::ToggleFullscreen
+            slat_core::HotkeyAction::CloseWindow
+                | slat_core::HotkeyAction::EnterFullscreen
+                | slat_core::HotkeyAction::ExitFullscreen
+                | slat_core::HotkeyAction::ToggleFullscreen
         ) {
             // These belong to the system, not the tiling tree: keep the chord
             // whenever a live focused window exists, regardless of layout
             // state, Stage Manager pause, or a fullscreen Space.
             return self.live_focused_window_id().ok().flatten().is_some();
         }
-        if action != slat_platform_api::legacy::HotkeyAction::Maximize {
+        if action != slat_core::HotkeyAction::Maximize {
             return true;
         }
         // A Space that is maximizing keeps the chord even when the focus names

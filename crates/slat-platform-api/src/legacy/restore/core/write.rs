@@ -1,10 +1,10 @@
 use super::super::diagnostics::{describe_rect, report_window_failure};
-use super::super::geometry::frame_is_visible;
 use super::RestoreCore;
 use crate::legacy::{
     DiagnosticsReporting, LiveWindow, LogicalWindowId, Reach, ReadError, Rect, SpaceId,
     WindowWriteError, WriteAxes, WriteIntent, WriteKind, ids::legacy_logical_to_surface,
 };
+use slat_core::frame_is_visible;
 use std::thread;
 
 impl<'a> RestoreCore<'a> {

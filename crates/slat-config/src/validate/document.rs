@@ -2,7 +2,7 @@ use crate::ConfigError;
 use crate::ConfigWarning;
 use crate::parse::ConfigDocument;
 use crate::value::ConfigValue;
-use slat_platform_api::legacy::LayoutConfig;
+use slat_core::LayoutConfig;
 use std::cell::RefCell;
 
 pub(super) const SUPPORTED_SCHEMA_VERSION: i64 = 1;

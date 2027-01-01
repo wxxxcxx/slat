@@ -138,10 +138,7 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     assert!(host.spaces.maximize_for_space(SpaceId(7)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the exited maximize restores its parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
     );

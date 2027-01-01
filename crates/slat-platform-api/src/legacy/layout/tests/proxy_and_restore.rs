@@ -1,8 +1,8 @@
 use super::support::{apply_interactive_layout, fixture, run};
-use crate::legacy::layout::{LayoutMemory, WindowTileState, evaluate_window_state};
-use crate::legacy::{
-    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, StandInContent, WindowLimits,
-};
+use crate::legacy::layout::{LayoutEffect, LayoutMemory, LayoutMemoryExt, evaluate_layout_effect};
+use crate::legacy::{LogicalWindowId, Rect, StandInContent, WindowLimits};
+use slat_core::ContainerTree;
+use slat_core::{LayoutConfig, LayoutPadding};
 
 #[test]
 fn restoring_a_real_window_places_it_before_dismissing_the_standin() {
@@ -83,12 +83,7 @@ fn proxy_to_real_reports_the_instant_transition() {
     );
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
-    let previous = memory
-        .last_applied
-        .get(&id)
-        .copied()
-        .expect("proxy effect recorded")
-        .frame();
+    let previous = memory.applied(id).expect("proxy effect recorded").frame();
     fixture
         .state
         .borrow_mut()
@@ -202,17 +197,19 @@ fn a_small_container_proxy_presents_snapshot_content_and_registers_capture() {
 
 #[test]
 fn best_capture_size_respects_minimums_and_container_ratio() {
-    let state = evaluate_window_state(
+    let state = evaluate_layout_effect(
         WindowLimits {
             min_width: Some(500.0),
             min_height: Some(400.0),
             ..WindowLimits::unconstrained()
         },
+        None,
         Rect::new(0.0, 0.0, 300.0, 200.0),
         Rect::new(0.0, 0.0, 1000.0, 800.0),
         &LayoutConfig::default(),
-    );
-    let WindowTileState::SnapshotProxy {
+    )
+    .0;
+    let LayoutEffect::SnapshotProxy {
         target_aspect_ratio,
         best_capture_size,
         ..

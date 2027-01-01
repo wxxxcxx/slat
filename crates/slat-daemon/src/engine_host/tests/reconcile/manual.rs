@@ -179,7 +179,7 @@ fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves
             ratio: 0.32,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     );
     let chain_before = current_view(&host.spaces).window_chain().clone();
@@ -456,15 +456,11 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
     let (mut host, world, _) = host_with_state();
     host.start();
     settle_frame_animations(&mut host);
-    let leaf_a = slat_platform_api::legacy::ContainerNode::leaf(
-        slat_platform_api::legacy::NodeId(101),
-        LogicalWindowId(1),
-    );
-    let leaf_b = slat_platform_api::legacy::ContainerNode::leaf(
-        slat_platform_api::legacy::NodeId(102),
-        LogicalWindowId(2),
-    );
-    let root = slat_platform_api::legacy::ContainerNode::Split {
+    let leaf_a =
+        slat_core::ContainerNode::leaf(slat_platform_api::legacy::NodeId(101), LogicalWindowId(1));
+    let leaf_b =
+        slat_core::ContainerNode::leaf(slat_platform_api::legacy::NodeId(102), LogicalWindowId(2));
+    let root = slat_core::ContainerNode::Split {
         id: slat_platform_api::legacy::NodeId(103),
         orientation: SplitOrientation::Horizontal,
         children: vec![leaf_a.clone(), leaf_b],

@@ -1,11 +1,12 @@
 use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ConfigValue, ObjectEntry, ValueKind, field_path, index_path};
-use slat_platform_api::legacy::{
+use slat_core::Size;
+use slat_core::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping,
     LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutPadding, OffscreenCorner, PresentationColor,
     RATIO_SHARE_MAX, RATIO_SHARE_MIN, SPACE_STRETCH_DURATION_MAX_MS,
-    STANDIN_FADE_OUT_DURATION_MAX_MS, Size, SpaceSwitchAnimation,
+    STANDIN_FADE_OUT_DURATION_MAX_MS, SpaceSwitchAnimation,
 };
 
 impl Validator<'_> {

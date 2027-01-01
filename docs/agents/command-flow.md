@@ -87,7 +87,7 @@ Important distinctions:
 ```text
 crates/slat-config/resources/default.toml
   -> crates/slat-config/src/parse.rs
-  -> crates/slat-platform-api/src/legacy/keybinding.rs        # action validation + typed HotkeyCommand
+  -> crates/slat-core/src/keybinding/                         # action validation + typed HotkeyCommand
   -> crates/slat-daemon/src/hotkey_router/       # HotkeyCommand -> internal RPCRequest
   -> async MainThreadInput::Hotkey / MainThreadInput::Rpc
   -> Engine Loop drain

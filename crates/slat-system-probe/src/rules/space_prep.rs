@@ -74,8 +74,8 @@ pub(crate) fn prepare_probe_space(
     let outcome = desktop.switch_space(
         prepared,
         &display.id,
-        slat_platform_api::legacy::SpaceSwitchAnimation::System,
-        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_core::SpaceSwitchAnimation::System,
+        slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     pump_main_loop(Duration::from_millis(700));
@@ -148,8 +148,8 @@ pub(crate) fn restore_probe_space(desktop: &SystemDesktop, original: SpaceId) {
     let outcome = desktop.switch_space(
         original,
         &display.id,
-        slat_platform_api::legacy::SpaceSwitchAnimation::System,
-        slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        slat_core::SpaceSwitchAnimation::System,
+        slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         None,
     );
     pump_main_loop(Duration::from_millis(700));

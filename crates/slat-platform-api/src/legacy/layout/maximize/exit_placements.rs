@@ -1,7 +1,6 @@
 //! The Maximize exit plan: one window's restored presentation and the pass
 //! that applies it through the settled prepare/write/finish path.
 
-use super::super::containment::WindowTileState;
 use super::super::effect::{LayoutEffect, WriteNote, apply_effect, apply_effect_from_park};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{
@@ -13,9 +12,9 @@ use super::super::transitions::{
     snapshot_target_for, write_park,
 };
 use crate::legacy::{
-    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, SnapshotTarget, StandInPresenter,
-    WindowWriting,
+    DiagnosticsReporting, LogicalWindowId, Rect, SnapshotTarget, StandInPresenter, WindowWriting,
 };
+use slat_core::LayoutConfig;
 
 /// One window's restored presentation for a Maximize exit.
 ///
@@ -26,22 +25,19 @@ use crate::legacy::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaximizeExitPlacement {
     pub window_id: LogicalWindowId,
-    pub state: WindowTileState,
+    pub state: LayoutEffect,
 }
 
 impl MaximizeExitPlacement {
     /// The frame this placement parks the real window at, or places it at.
     pub fn frame(&self) -> Rect {
-        self.state.target_frame()
+        self.state.frame()
     }
 
     /// Whether the real window is meant to be visible after this placement.
     /// A `SnapshotProxy` parks it offscreen behind a stand-in instead.
     pub fn is_visible_placement(&self) -> bool {
-        matches!(
-            self.state,
-            WindowTileState::Normal { .. } | WindowTileState::Centered { .. }
-        )
+        matches!(self.state, LayoutEffect::PlaceRealWindow(_))
     }
 }
 
@@ -71,10 +67,9 @@ pub fn apply_maximize_exit_placements(
     let mut report = LayoutPassReport::default();
     let animation_enabled = crate::legacy::is_layout_animation_enabled(config);
     let max_rect = memory
-        .last_applied
-        .get(&target)
+        .applied(target)
         .map(|applied| applied.frame())
-        .filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds]))
+        .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
         .unwrap_or_else(|| {
             super::maximize_target_rect(
                 screen_bounds,
@@ -85,14 +80,14 @@ pub fn apply_maximize_exit_placements(
     let target_slot_rect = placements
         .iter()
         .find(|placement| placement.window_id == target)
-        .map(|placement| LayoutEffect::from_state(&placement.state))
+        .map(|placement| placement.state)
         .and_then(|effect| effect.flight_target().or_else(|| Some(effect.frame())))
         .unwrap_or(max_rect);
 
     for placement in placements {
         let window_id = placement.window_id;
-        let effect = LayoutEffect::from_state(&placement.state);
-        let last_applied = memory.last_applied.get(&window_id).copied();
+        let effect = placement.state;
+        let last_applied = memory.applied(window_id);
         let from = last_applied.map(|applied| applied.frame());
         if window_id == target
             && let Some(flight) = exit_cover_flight(
@@ -292,7 +287,7 @@ fn exit_cover_flight(
         return None;
     }
     let visible = |frame: Option<Rect>| {
-        frame.filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds]))
+        frame.filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
     };
     let cover_face = visible(standins.stand_in_window_frame(target));
     let real_face = visible(origin_frame);

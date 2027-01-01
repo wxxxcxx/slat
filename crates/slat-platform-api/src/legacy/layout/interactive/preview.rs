@@ -1,13 +1,14 @@
-use super::super::containment::evaluate_window_state_with_frame;
+use super::super::containment::evaluate_layout_effect;
 use super::super::effect::{LayoutEffect, diff_fields};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
 use super::super::transitions::FrameTransition;
 use super::apply::apply_interactive_preview_with_transitions;
 use crate::legacy::{
-    ContainerTree, DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts,
-    PresentationBegin, Rect, StandInPresenter, WindowReading, WindowWriting,
+    DiagnosticsReporting, LayoutPresentation, LogicalWindowId, PassFacts, PresentationBegin, Rect,
+    StandInPresenter, WindowReading, WindowWriting,
 };
+use slat_core::ContainerTree;
 use std::collections::{BTreeSet, HashMap};
 
 /// One leaf window's outcome from the shared interactive geometry pass.
@@ -55,16 +56,16 @@ pub fn preview_interactive_layout(
         let Some(container_rect) = layouts.get(&node_id).copied() else {
             continue;
         };
-        let previous = memory.last_applied.get(&window_id).copied();
+        let previous = memory.applied(window_id);
         let effect = if let Some(facts) = memory.window_facts(window_id) {
-            let state = evaluate_window_state_with_frame(
+            evaluate_layout_effect(
                 facts.limits,
                 facts.live_frame,
                 container_rect,
                 screen_bounds,
                 &tree.config,
-            );
-            LayoutEffect::from_state(&state)
+            )
+            .0
         } else {
             match previous {
                 Some(LayoutEffect::PlaceRealWindow(_)) | None => {

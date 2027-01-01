@@ -4,7 +4,7 @@
 //! replays them. Slot Drag and Split Handle gestures are derived from these
 //! values by `EngineHost`, never from live global pointer reads.
 
-use crate::key_modifiers::KeyModifiers;
+use slat_core::KeyModifiers;
 use slat_core::Point;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

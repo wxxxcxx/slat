@@ -1,4 +1,5 @@
-//! The engine-level facts and command interpreter around [`crate::legacy::KnownSpaces`].
+//! The engine-level facts and command interpreter around the core Known Spaces
+//! state machine.
 
 mod facts;
 #[cfg(test)]
@@ -7,6 +8,6 @@ mod types;
 
 pub use facts::EngineFacts;
 pub use types::{
-    CloseWindowOutcome, ContainerSwapOutcome, ContainerSwapRejection, EngineCommand,
-    EngineCommandResult, FullscreenOutcome, MaximizeOutcome, PauseReason, QuitAppOutcome,
+    CloseWindowOutcome, EngineCommand, EngineCommandResult, FullscreenOutcome, MaximizeOutcome,
+    PauseReason, QuitAppOutcome,
 };

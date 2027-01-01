@@ -7,9 +7,10 @@
 
 use super::support::{Fixture, fixture};
 use crate::legacy::{
-    LayoutEffect, LogicalWindowId, ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, WindowLimits, WriteAxes,
-    frame_write_axes, landing_write_axes,
+    LayoutEffect, LogicalWindowId, Rect, WindowLimits, WriteAxes, frame_write_axes,
+    landing_write_axes,
 };
+use slat_core::{ORIGIN_TOLERANCE, SIZE_TOLERANCE};
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)

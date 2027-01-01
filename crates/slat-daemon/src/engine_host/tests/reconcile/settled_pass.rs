@@ -209,7 +209,7 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
             false,
             FocusOwner::None,
         ),
-        slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved
+        slat_core::ContainerSpaceMoveOutcome::Moved
     );
 
     let _ = host.request_reconcile();

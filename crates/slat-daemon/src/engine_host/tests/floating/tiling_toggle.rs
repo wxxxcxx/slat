@@ -63,7 +63,7 @@ pub(crate) fn assert_chain_geometry_matches_slots(
             .expect("fixture windows have frames");
         assert_eq!(
             frame,
-            layouts[&slat_platform_api::legacy::spine_leaf_id(slot)],
+            layouts[&slat_core::spine_leaf_id(slot)],
             "{window_id:?} must accept its recomputed chain-slot geometry"
         );
     }

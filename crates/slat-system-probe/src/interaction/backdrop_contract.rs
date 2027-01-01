@@ -1,6 +1,7 @@
 use crate::*;
+use slat_core::BackdropColor;
 use slat_platform_api::legacy::{
-    BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec, ProxyInventory,
+    BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec, ProxyInventory,
 };
 use slat_platform_macos::{
     ExpectedMembers, LayerFacts, SpaceLayerFacts, SystemInteraction, layer_violations,

@@ -1,6 +1,4 @@
 use super::super::diagnostics::report_global_error;
-use super::super::geometry::is_offscreen;
-use super::super::types::RESTORE_ENUMERATION_ATTEMPTS;
 use super::RestoreCore;
 use crate::legacy::owner_display_for_any;
 use crate::legacy::{
@@ -8,6 +6,7 @@ use crate::legacy::{
     Window, WindowFilterOptions, WindowLayer,
     ids::{legacy_logical_to_surface, legacy_surface_to_logical},
 };
+use slat_core::{RESTORE_ENUMERATION_ATTEMPTS, is_offscreen};
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 

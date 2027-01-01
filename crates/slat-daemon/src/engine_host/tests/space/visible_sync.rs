@@ -197,10 +197,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     assert!(host.spaces.maximize_for_space(SpaceId(8)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(4)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
         "the exited maximize restores the parked neighbour: {:?}",
         world.borrow().frames[&WindowId(4)]
     );
@@ -213,10 +210,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         "the retained Space exits once its display facts become readable"
     );
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the retried exit restores Space 7's parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -559,7 +553,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -730,7 +724,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         .with_display_reading(TestDesktop(state.clone()));
     let mut host = EngineHost::new(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -875,7 +869,7 @@ fn a_floating_window_stays_visible_to_its_snapshot_worker() {
     host.start();
     assert_eq!(
         host.spaces.add_floating_window(LogicalWindowId(2)),
-        slat_platform_api::legacy::ActiveSpaceOutcome::Applied,
+        slat_core::ActiveSpaceOutcome::Applied,
         "window 2 leaves the chain for the floating layer"
     );
     assert!(

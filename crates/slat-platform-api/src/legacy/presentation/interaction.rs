@@ -1,4 +1,4 @@
-use super::color::PresentationColor;
+use slat_core::PresentationColor;
 
 /// The Slot Drag Handle's grip look (ADR-0043 §3 as redesigned by
 /// `.scratch/window-drag-redesign/spec.md` §2.1): a floating pill centred on

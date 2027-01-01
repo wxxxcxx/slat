@@ -1,8 +1,8 @@
+use super::facts::KnownSpaces;
 use super::types::{EngineCommand, EngineCommandResult, PauseReason};
-use crate::legacy::{
-    FocusCommand, FocusDirection, FocusOwner, KnownSpaces, LayoutConfig, LogicalWindowId, Rect,
-    SpaceId, WindowClass,
-};
+use crate::legacy::{FocusCommand, FocusDirection, FocusOwner, LogicalWindowId, Rect, SpaceId};
+use slat_core::LayoutConfig;
+use slat_core::WindowClass;
 
 fn spaces() -> KnownSpaces {
     let mut spaces = KnownSpaces::new(LayoutConfig::default());
@@ -110,12 +110,9 @@ fn window_chain_has_a_fixed_orientation_and_slot_profile() {
     let view = spaces.current_view().unwrap();
     assert_eq!(
         view.spine_tree().root().unwrap().orientation(),
-        Some(crate::legacy::SplitOrientation::Horizontal)
+        Some(slat_core::SplitOrientation::Horizontal)
     );
-    assert_eq!(
-        view.slot_profile().ratio(0),
-        crate::legacy::DEFAULT_SLOT_RATIO
-    );
+    assert_eq!(view.slot_profile().ratio(0), slat_core::DEFAULT_SLOT_RATIO);
 }
 
 #[test]
@@ -182,17 +179,14 @@ fn toggling_floating_removes_the_window_from_the_chain_and_keeps_its_slot_profil
     assert!(view.floating_layer().contains(LogicalWindowId(2)));
     assert_eq!(
         view.slot_profile().ratios(),
-        &[
-            crate::legacy::DEFAULT_SLOT_RATIO,
-            crate::legacy::DEFAULT_SLOT_RATIO
-        ]
+        &[slat_core::DEFAULT_SLOT_RATIO, slat_core::DEFAULT_SLOT_RATIO]
     );
 }
 
 #[test]
 fn switching_spaces_preserves_each_chain_and_profile() {
     let mut spaces = spaces();
-    let profile = crate::legacy::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+    let profile = slat_core::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
     spaces.set_slot_profile(SpaceId(1), profile.clone());
     spaces.ensure_space(SpaceId(2));
     spaces.switch_space(SpaceId(2));

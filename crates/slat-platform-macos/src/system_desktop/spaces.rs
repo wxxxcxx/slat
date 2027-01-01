@@ -150,7 +150,7 @@ impl SpaceSwitching for SystemDesktop {
         &self,
         space: SpaceId,
         display: &DisplayId,
-        mode: slat_platform_api::legacy::SpaceSwitchAnimation,
+        mode: slat_core::SpaceSwitchAnimation,
         duration_ms: u32,
         origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {

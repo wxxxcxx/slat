@@ -1,5 +1,44 @@
 //! Shared engine-coordinate geometry values.
 
+use crate::config::OffscreenCorner;
+
+/// The offscreen (hidden) frame for a window of `window_size` anchored just
+/// outside `corner` of `screen_bounds`.
+pub fn calculate_offscreen_rect(
+    window_size: Size,
+    screen_bounds: Rect,
+    corner: OffscreenCorner,
+) -> Rect {
+    let width = window_size.width;
+    let height = window_size.height;
+    match corner {
+        OffscreenCorner::BottomRight => Rect::new(
+            screen_bounds.origin.x + screen_bounds.size.width - 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height - 1.0,
+            width,
+            height,
+        ),
+        OffscreenCorner::BottomLeft => Rect::new(
+            screen_bounds.origin.x - width + 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height - 1.0,
+            width,
+            height,
+        ),
+        OffscreenCorner::Right => Rect::new(
+            screen_bounds.origin.x + screen_bounds.size.width - 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height / 2.0 - height / 2.0,
+            width,
+            height,
+        ),
+        OffscreenCorner::Left => Rect::new(
+            screen_bounds.origin.x - width + 1.0,
+            screen_bounds.origin.y + screen_bounds.size.height / 2.0 - height / 2.0,
+            width,
+            height,
+        ),
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Point {
     pub x: f64,

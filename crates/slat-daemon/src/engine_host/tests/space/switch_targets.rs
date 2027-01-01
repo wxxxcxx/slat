@@ -45,22 +45,22 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
     for (config, expected_mode) in [
         (
             LayoutConfig::default(),
-            slat_platform_api::legacy::SpaceSwitchAnimation::System,
+            slat_core::SpaceSwitchAnimation::System,
         ),
         (
             LayoutConfig {
-                space_switch_animation: slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
+                space_switch_animation: slat_core::SpaceSwitchAnimation::Instant,
                 ..LayoutConfig::default()
             },
-            slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
+            slat_core::SpaceSwitchAnimation::Instant,
         ),
         (
             LayoutConfig {
-                space_switch_animation: slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
+                space_switch_animation: slat_core::SpaceSwitchAnimation::Stretch,
                 space_stretch_duration_ms: 120,
                 ..LayoutConfig::default()
             },
-            slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
+            slat_core::SpaceSwitchAnimation::Stretch,
         ),
     ] {
         let expected_duration_ms = config.space_stretch_duration_ms;
@@ -100,24 +100,20 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
 fn every_space_switch_mode_reaches_the_platform_with_its_configured_duration() {
     for (configured, mode, duration) in [
         // No new config keys: the default is the system transition.
+        (None, slat_core::SpaceSwitchAnimation::System, 250),
         (
-            None,
-            slat_platform_api::legacy::SpaceSwitchAnimation::System,
-            250,
-        ),
-        (
-            Some(slat_platform_api::legacy::SpaceSwitchAnimation::System),
-            slat_platform_api::legacy::SpaceSwitchAnimation::System,
+            Some(slat_core::SpaceSwitchAnimation::System),
+            slat_core::SpaceSwitchAnimation::System,
             400,
         ),
         (
-            Some(slat_platform_api::legacy::SpaceSwitchAnimation::Stretch),
-            slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
+            Some(slat_core::SpaceSwitchAnimation::Stretch),
+            slat_core::SpaceSwitchAnimation::Stretch,
             120,
         ),
         (
-            Some(slat_platform_api::legacy::SpaceSwitchAnimation::Instant),
-            slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
+            Some(slat_core::SpaceSwitchAnimation::Instant),
+            slat_core::SpaceSwitchAnimation::Instant,
             250,
         ),
     ] {

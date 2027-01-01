@@ -70,7 +70,7 @@ pub(crate) enum WorldFocus {
 pub(crate) struct KnownSpaceWorld {
     /// The Known Space to create and activate; `None` keeps the current one.
     pub(crate) space: Option<SpaceId>,
-    pub(crate) tree: Option<slat_platform_api::legacy::ContainerNode>,
+    pub(crate) tree: Option<slat_core::ContainerNode>,
     /// Focus moves applied in order after the Tree is installed. Each one is a
     /// user focus move, so the Tree's MRU order ends up as the sequence says.
     pub(crate) focus: Vec<WorldFocus>,
@@ -97,7 +97,7 @@ impl KnownSpaceWorld {
         }
     }
 
-    pub(crate) fn tiled(mut self, tree: slat_platform_api::legacy::ContainerNode) -> Self {
+    pub(crate) fn tiled(mut self, tree: slat_core::ContainerNode) -> Self {
         self.tree = Some(tree);
         self
     }
@@ -265,16 +265,16 @@ pub(crate) fn layout_truth_snapshot(
 
 /// The two-leaf world every Drag to Swap scenario starts from: windows 1 and 2
 /// side by side under one horizontal split.
-pub(crate) fn drag_tree() -> slat_platform_api::legacy::ContainerNode {
-    slat_platform_api::legacy::ContainerNode::split(
+pub(crate) fn drag_tree() -> slat_core::ContainerNode {
+    slat_core::ContainerNode::split(
         slat_platform_api::legacy::NodeId(3),
         SplitOrientation::Horizontal,
         vec![
-            slat_platform_api::legacy::ContainerNode::leaf(
+            slat_core::ContainerNode::leaf(
                 slat_platform_api::legacy::NodeId(1),
                 LogicalWindowId(1),
             ),
-            slat_platform_api::legacy::ContainerNode::leaf(
+            slat_core::ContainerNode::leaf(
                 slat_platform_api::legacy::NodeId(2),
                 LogicalWindowId(2),
             ),

@@ -1,9 +1,9 @@
 use crate::legacy::layout::{FrameTransition, LayoutEffect, LayoutWindowReason};
 use crate::legacy::{
-    AnimationRoute, LandingRequest, LayoutPresentation, LogicalWindowId, NativeAnim,
-    OffscreenCorner, PassFacts, PassOrigin, PresentationBegin, PresentationDecision, Rect,
-    WindowLimits,
+    AnimationRoute, LandingRequest, LayoutPresentation, LogicalWindowId, NativeAnim, PassFacts,
+    PassOrigin, PresentationBegin, PresentationDecision, Rect, WindowLimits,
 };
+use slat_core::OffscreenCorner;
 use std::collections::{BTreeMap, HashMap};
 
 /// A hand-built preview entry for the decision-level tests below.

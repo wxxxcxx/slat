@@ -20,9 +20,9 @@ pub(crate) fn probe_window_writes(
         )));
     }
     let config = LayoutConfig::default();
-    let normal_state = evaluate_window_state(limits, normal_container, visible_frame, &config);
+    let normal_state = evaluate_placement_with_limits(limits, None, normal_container);
     if normal_state
-        != (WindowTileState::Normal {
+        != (PlacementOutcome::Normal {
             frame: normal_container,
         })
     {
@@ -58,8 +58,8 @@ pub(crate) fn probe_window_writes(
         centered_container,
         "Centered container before write",
     )?;
-    let centered_state = evaluate_window_state(limits, centered_container, visible_frame, &config);
-    let WindowTileState::Centered {
+    let centered_state = evaluate_placement_with_limits(limits, None, centered_container);
+    let PlacementOutcome::Centered {
         frame,
         container_rect,
     } = centered_state
@@ -91,15 +91,15 @@ pub(crate) fn probe_window_writes(
         300.0,
     );
     let minimum_before = container_geometry_for(space, window_id, minimum_container);
-    let minimum_state = evaluate_window_state(limits, minimum_container, visible_frame, &config);
-    let WindowTileState::Centered { frame, .. } = minimum_state else {
+    let minimum_state = evaluate_placement_with_limits(limits, None, minimum_container);
+    let PlacementOutcome::Centered { frame, .. } = minimum_state else {
         return Err(ProbeFailure::Failed(format!(
             "minimum-clamp probe selected the wrong state: {minimum_state:?}"
         )));
     };
     request_write_until_applied(desktop, &writer, window_id, frame, "minimum-clamp")?;
     let clamped = observed_frame(desktop, window_id, "minimum-clamp")?;
-    if clamped.size.width + slat_platform_api::legacy::SIZE_TOLERANCE < MIN_SIZE {
+    if clamped.size.width + slat_core::SIZE_TOLERANCE < MIN_SIZE {
         return Err(ProbeFailure::Failed(format!(
             "system minimum clamp was not observed: {:?}",
             clamped.size
@@ -124,8 +124,9 @@ pub(crate) fn probe_window_writes(
         300.0,
         300.0,
     );
-    let proxy_state = evaluate_window_state(limits, proxy_container, visible_frame, &config);
-    let WindowTileState::SnapshotProxy {
+    let proxy_state =
+        evaluate_layout_effect(limits, None, proxy_container, visible_frame, &config).0;
+    let LayoutEffect::SnapshotProxy {
         target_aspect_ratio,
         best_capture_size,
         ..
@@ -138,8 +139,9 @@ pub(crate) fn probe_window_writes(
     // A container well below the minimum and below the removed icon-only
     // threshold still selects the single snapshot proxy state with a capture
     // target.
-    let tiny_state = evaluate_window_state(
+    let tiny_state = evaluate_layout_effect(
         limits,
+        None,
         Rect::new(
             visible_frame.origin.x + 20.0,
             visible_frame.origin.y + 20.0,
@@ -148,8 +150,9 @@ pub(crate) fn probe_window_writes(
         ),
         visible_frame,
         &config,
-    );
-    let WindowTileState::SnapshotProxy {
+    )
+    .0;
+    let LayoutEffect::SnapshotProxy {
         target_aspect_ratio: tiny_ratio,
         best_capture_size: tiny_capture_size,
         ..

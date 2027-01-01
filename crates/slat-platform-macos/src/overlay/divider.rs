@@ -10,10 +10,13 @@
 //! testable without AppKit; [`super::split`] only applies the results to
 //! `CALayer`s.
 
+use slat_core::SplitOrientation;
 use slat_platform_api::legacy::{
-    PresentationColor, Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement,
-    SplitOrientation, divider_line_thickness, divider_pill_length, divider_rect,
+    Rect, SplitDividerPresentationSpec, SplitDividerState, SplitHandlePlacement,
+    divider_line_thickness, divider_pill_length, divider_rect,
 };
+
+use slat_core::PresentationColor;
 
 /// The rail line one divider paints: the full seam length of its hot zone,
 /// narrowed across the seam to the state's hairline and centred on it.
@@ -221,9 +224,9 @@ mod tests {
         DividerPaint, line_rect, paint, painted_segments, pill_is_visible, pill_rect,
         visible_segments,
     };
-    use slat_platform_api::legacy::{
-        NodeId, PresentationColor, Rect, SplitHandlePlacement, SplitOrientation,
-    };
+    use slat_core::PresentationColor;
+    use slat_core::SplitOrientation;
+    use slat_platform_api::legacy::{NodeId, Rect, SplitHandlePlacement};
     use slat_platform_api::legacy::{SplitDividerPresentationSpec, SplitDividerState};
 
     fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {

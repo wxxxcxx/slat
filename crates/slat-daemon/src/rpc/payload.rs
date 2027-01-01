@@ -2,17 +2,15 @@ use crate::engine_host::DirectionalHotkeyOutcome;
 use serde_json::{Value, json};
 use slat_ipc::RPCResponse;
 
-pub(crate) fn profile_outcome_payload(
-    outcome: slat_platform_api::legacy::SlotProfileEditOutcome,
-) -> Value {
+pub(crate) fn profile_outcome_payload(outcome: slat_core::SlotProfileEditOutcome) -> Value {
     match outcome {
-        slat_platform_api::legacy::SlotProfileEditOutcome::Applied => json!({"status": "applied"}),
+        slat_core::SlotProfileEditOutcome::Applied => json!({"status": "applied"}),
         _ => json!({"outcome": outcome.as_str()}),
     }
 }
 
 pub(crate) fn insert_outcome_payload(
-    outcome: Result<usize, slat_platform_api::legacy::WindowInsertError>,
+    outcome: Result<usize, slat_core::WindowInsertError>,
 ) -> Value {
     match outcome {
         Ok(slot) => json!({"status": "inserted", "slot": slot}),

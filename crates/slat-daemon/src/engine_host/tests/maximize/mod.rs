@@ -8,7 +8,7 @@ mod parking_new_windows;
 mod tween_exemptions;
 
 fn maximize_rect(
-    config: &slat_platform_api::legacy::LayoutConfig,
+    config: &slat_core::LayoutConfig,
     display: slat_platform_api::legacy::Rect,
 ) -> slat_platform_api::legacy::Rect {
     slat_platform_api::legacy::maximize_target_rect(
@@ -19,7 +19,7 @@ fn maximize_rect(
 }
 
 fn border_rect(
-    config: &slat_platform_api::legacy::LayoutConfig,
+    config: &slat_core::LayoutConfig,
     display: slat_platform_api::legacy::Rect,
 ) -> slat_platform_api::legacy::Rect {
     slat_platform_api::legacy::maximized_border_rect(

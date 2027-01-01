@@ -15,9 +15,10 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::CGEvent;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint};
+use slat_core::KeyModifiers;
 use slat_platform_api::legacy::{
-    DiagnosticsReporting, KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin,
-    ProcessId, SystemEvent, SystemEventObserving,
+    DiagnosticsReporting, PointerEvent, PointerEventObserving, PointerOrigin, ProcessId,
+    SystemEvent, SystemEventObserving,
 };
 use std::cell::RefCell;
 use std::ptr::NonNull;

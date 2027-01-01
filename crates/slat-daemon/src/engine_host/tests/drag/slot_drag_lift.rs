@@ -121,7 +121,7 @@ fn target_point(host: &LiftHost) -> Point {
 
 fn mouse_down(rig: &mut LiftRig, point: Point) {
     rig.host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -212,7 +212,7 @@ fn pressing_the_handle_lifts_the_source_as_a_translucent_cover_and_parks_its_win
     let display = rig.host.target_display().unwrap().visible_frame;
     assert_eq!(
         park_at,
-        slat_platform_api::legacy::calculate_offscreen_rect(
+        slat_core::calculate_offscreen_rect(
             slot.size,
             display,
             rig.host.spaces.config().offscreen_corner,

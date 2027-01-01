@@ -1,12 +1,14 @@
-use super::super::containment::evaluate_window_state_with_frame;
+use super::super::containment::evaluate_layout_effect;
 use super::super::effect::{LayoutEffect, classify_settle_write_axes, diff_fields};
 use super::super::reconcile::{LayoutMemory, MismatchProgress, emit_window_error, in_place};
 use super::super::report::LayoutWindowReason;
 use super::super::transitions::FrameTransition;
 use crate::legacy::{
-    ContainerTree, DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, WindowLimits,
-    WindowReading, WriteAxes, ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LogicalWindowId, Rect, WindowLimits, WindowReading, WriteAxes,
+    ids::legacy_logical_to_surface,
 };
+use slat_core::ContainerTree;
+use slat_core::LayoutConfig;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -95,13 +97,14 @@ fn unavailable_fallback_effect(
     screen_bounds: Rect,
     config: &LayoutConfig,
 ) -> LayoutEffect {
-    LayoutEffect::from_state(&evaluate_window_state_with_frame(
+    evaluate_layout_effect(
         WindowLimits::unconstrained(),
         None,
         container_rect,
         screen_bounds,
         config,
-    ))
+    )
+    .0
 }
 
 fn settled_entry(
@@ -172,7 +175,7 @@ pub fn preview_settled_targets(
     let mut entries = Vec::new();
     let mut fact_read_errors = 0usize;
     for &(window_id, container_rect) in targets {
-        let previous = memory.last_applied.get(&window_id).copied();
+        let previous = memory.applied(window_id);
         let pending_landing = memory.pending_landing(window_id);
 
         let live = match desktop.live_window(legacy_logical_to_surface(window_id)) {
@@ -226,14 +229,8 @@ pub fn preview_settled_targets(
                     (WindowLimits::unconstrained(), None)
                 }
             };
-        let state = evaluate_window_state_with_frame(
-            limits,
-            live.frame,
-            container_rect,
-            screen_bounds,
-            config,
-        );
-        let effect = LayoutEffect::from_state(&state);
+        let (effect, state_label) =
+            evaluate_layout_effect(limits, live.frame, container_rect, screen_bounds, config);
         let already_applied = previous == Some(effect);
         // A window this engine wrote and the snapshot already claims in place
         // is exactly the window whose write the application may have silently
@@ -293,7 +290,7 @@ pub fn preview_settled_targets(
                 previous,
                 SettledDiffAction::SettleInPlace {
                     needs_standin_settle: !already_applied,
-                    state_label: state.label(),
+                    state_label,
                 },
             ));
             continue;

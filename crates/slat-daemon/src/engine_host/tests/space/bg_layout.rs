@@ -218,7 +218,7 @@ fn presented_standin_lets_the_unpark_arm_park_without_present_on_space() {
             .insert_into_space(space, logical, display.visible_frame, FocusOwner::None)
     );
     let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let offscreen = slat_platform_api::legacy::calculate_offscreen_rect(
+    let offscreen = slat_core::calculate_offscreen_rect(
         proxy_rect.size,
         display.visible_frame,
         host.spaces.config().offscreen_corner,
@@ -283,7 +283,7 @@ fn prefilled_gate_is_overwritten_when_present_on_space_refuses() {
             .insert_into_space(space, logical, display.visible_frame, FocusOwner::None)
     );
     let proxy_rect = Rect::new(100.0, 100.0, 400.0, 300.0);
-    let offscreen = slat_platform_api::legacy::calculate_offscreen_rect(
+    let offscreen = slat_core::calculate_offscreen_rect(
         proxy_rect.size,
         display.visible_frame,
         host.spaces.config().offscreen_corner,

@@ -22,7 +22,7 @@ fn corrupt_profile_store_uses_defaults_reports_diagnostics_and_still_starts() {
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
         host.spaces.current_view().unwrap().slot_profile().ratio(0),
-        slat_platform_api::legacy::DEFAULT_SLOT_RATIO
+        slat_core::DEFAULT_SLOT_RATIO
     );
     assert!(diagnostics.events().borrow().iter().any(|event| {
         event.level == slat_platform_api::legacy::DiagnosticLevel::Error

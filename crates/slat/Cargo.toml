@@ -11,6 +11,7 @@ name = "slat"
 path = "src/main.rs"
 
 [dependencies]
+slat-core = { path = "../slat-core" }
 slat-cli = { path = "../slat-cli" }
 slat-daemon = { path = "../slat-daemon" }
 slat-platform-api = { path = "../slat-platform-api" }

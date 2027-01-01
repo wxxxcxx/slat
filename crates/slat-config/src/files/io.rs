@@ -1,7 +1,7 @@
 use super::discovery::bundled_default;
 use crate::ConfigFileError;
 use crate::parse::{ConfigDocument, ConfigFormat, bundled_document, load_document};
-use slat_platform_api::legacy::LayoutConfig;
+use slat_core::LayoutConfig;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

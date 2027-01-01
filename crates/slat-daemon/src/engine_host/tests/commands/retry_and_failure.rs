@@ -24,7 +24,7 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
             ratio: 0.4,
         }),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied,
+            outcome: slat_core::SlotProfileEditOutcome::Applied,
         }
     ));
     assert!(
@@ -73,9 +73,9 @@ fn command_layout_retries_when_window_facts_are_unreadable() {
 #[test]
 fn failed_switches_do_not_mutate_engine_state_in_any_mode() {
     for mode in [
-        slat_platform_api::legacy::SpaceSwitchAnimation::System,
-        slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
-        slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
+        slat_core::SpaceSwitchAnimation::System,
+        slat_core::SpaceSwitchAnimation::Stretch,
+        slat_core::SpaceSwitchAnimation::Instant,
     ] {
         for outcome in [SpaceSwitchOutcome::Failed, SpaceSwitchOutcome::Unsupported] {
             let (mut host, world, diagnostics) = host_with_state_and_config(

@@ -91,16 +91,16 @@ pub(crate) fn maybe_recover_hotkey_tap<A: PlatformAssembly>(
 /// pumps the main run loop, so that engaged-engine case is reachable and must
 /// not panic or drop the hotkey.
 pub(crate) fn hotkey_consume_decision(
-    action: slat_platform_api::legacy::HotkeyAction,
+    action: slat_core::HotkeyAction,
     eligibility: Option<bool>,
 ) -> bool {
     match action {
-        slat_platform_api::legacy::HotkeyAction::Maximize
-        | slat_platform_api::legacy::HotkeyAction::EnterFullscreen
-        | slat_platform_api::legacy::HotkeyAction::ExitFullscreen
-        | slat_platform_api::legacy::HotkeyAction::ToggleFullscreen
-        | slat_platform_api::legacy::HotkeyAction::CloseWindow
-        | slat_platform_api::legacy::HotkeyAction::QuitApp => eligibility.unwrap_or(true),
+        slat_core::HotkeyAction::Maximize
+        | slat_core::HotkeyAction::EnterFullscreen
+        | slat_core::HotkeyAction::ExitFullscreen
+        | slat_core::HotkeyAction::ToggleFullscreen
+        | slat_core::HotkeyAction::CloseWindow
+        | slat_core::HotkeyAction::QuitApp => eligibility.unwrap_or(true),
         _ => true,
     }
 }

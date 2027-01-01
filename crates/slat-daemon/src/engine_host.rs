@@ -71,21 +71,25 @@ use crate::profile_store::SlotProfileStore;
 use crate::standin_host::{StandInHost, StandInHostPort, StandInPresenterBridge, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
+use slat_core::WindowClass;
+use slat_core::{
+    BackdropConfig, FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, HotkeyCommand,
+    KeyBinding, LayoutConfig, SlotDragState, SlotProfileEditOutcome, SpaceSwitchAnimation,
+};
 use slat_engine::{ReconcileGate, ReconcileScheduler};
+pub(crate) use slat_platform_api::legacy::KnownSpacesExt;
 use slat_platform_api::legacy::{
-    BackdropCandidates, BackdropConfig, CloseWindowOutcome, ContainerId, ContainerMoveOutcome,
+    BackdropCandidates, CloseWindowOutcome, ContainerId, ContainerMoveOutcome,
     ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget,
-    EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
-    FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec, FullscreenOutcome,
-    GeometryOutcome, HotkeyCommand, KeyBinding, KnownSpaces, LayoutConfig, LayoutPassReport,
-    LayoutRatioAction, LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason,
-    PointerEventObserving, PointerReading, PointerWriting, ProcessId, QuitAppOutcome, Rect,
-    RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
-    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
+    EngineCommand, EngineCommandResult, EngineFacts, FactValue, FocusDirection, FocusOwner,
+    FrameAnimationSpec, FullscreenOutcome, LayoutEffect, LayoutPassReport, LayoutRatioAction,
+    LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving,
+    PointerReading, PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication,
+    RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragStateExt, SpaceId,
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
     StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, backdrop_surfaces,
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,
@@ -99,6 +103,9 @@ use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+/// The concrete Known Spaces state the daemon engine drives.
+pub(crate) type KnownSpaces = slat_core::KnownSpaces<LayoutEffect, WindowLimits>;
 
 /// How many extra reconciles an unreadable focus fact may schedule before the
 /// engine stops retrying and waits for the next system event. Each retry costs
@@ -385,5 +392,5 @@ pub(super) fn restore_settle_delay() -> std::time::Duration {
 
 #[cfg(not(test))]
 pub(super) fn restore_settle_delay() -> std::time::Duration {
-    slat_platform_api::legacy::RESTORE_SETTLE
+    slat_core::RESTORE_SETTLE
 }

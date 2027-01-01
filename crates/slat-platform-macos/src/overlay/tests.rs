@@ -203,9 +203,7 @@ fn the_active_drag_target_is_a_veil_with_an_accent_hairline_and_a_swap_badge() {
     let style = presentation.style(BackdropState::DragTargetActive);
     assert_eq!(
         style.border,
-        slat_platform_api::legacy::BackdropColor::Semantic(
-            slat_platform_api::legacy::PresentationColor::Accent
-        )
+        slat_core::BackdropColor::Semantic(slat_core::PresentationColor::Accent)
     );
 }
 

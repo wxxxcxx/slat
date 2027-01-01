@@ -2,11 +2,13 @@
 //! package and injects it here, so the daemon never names macOS types.
 
 use slat_platform_api::legacy::{
-    BackdropConfig, Capture, DiagnosticsReporting, DisplayAndSpaceReading,
-    InteractionPresentationSpec, KeyBinding, PointerEventObserving, PointerReading, PointerWriting,
-    SpaceSwitching, StageManagerObserving, StandInPresenter, SystemEventObserving, WindowObserving,
-    WindowReading, WindowSpaceMoving, WindowWriting,
+    Capture, DiagnosticsReporting, DisplayAndSpaceReading, InteractionPresentationSpec,
+    PointerEventObserving, PointerReading, PointerWriting, SpaceSwitching, StageManagerObserving,
+    StandInPresenter, SystemEventObserving, WindowObserving, WindowReading, WindowSpaceMoving,
+    WindowWriting,
 };
+
+use slat_core::{BackdropConfig, KeyBinding};
 use slat_platform_api::{HotkeyStartReport, SnapshotRuntime, SnapshotWake, StandInHostPort};
 use std::cell::RefCell;
 use std::path::Path;

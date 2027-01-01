@@ -70,7 +70,7 @@ pub(crate) fn probe_mouse_monitors(
             _ => None,
         })
         .ok_or_else(|| ProbeFailure::Failed("global mouse down event was not captured".into()))?;
-    if global_down != slat_platform_api::legacy::KeyModifiers::OPTION {
+    if global_down != slat_core::KeyModifiers::OPTION {
         return Err(ProbeFailure::Failed(format!(
             "global mouse down lost event-time modifiers: {global_down}"
         )));

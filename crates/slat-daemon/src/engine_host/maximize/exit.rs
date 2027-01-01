@@ -53,9 +53,7 @@ where
                 }
             })
             .map(|result| (result.window_id, result.transition.to))
-            .filter(|(_, frame)| {
-                slat_platform_api::legacy::frame_is_visible(*frame, &[display.visible_frame])
-            })
+            .filter(|(_, frame)| slat_core::frame_is_visible(*frame, &[display.visible_frame]))
             .collect::<Vec<_>>();
         if rejected {
             // The exit plan did not land: the app refused a geometry the plan
@@ -80,9 +78,7 @@ where
                         .is_some_and(|surface| window.id == surface)
                 })
                 .and_then(|window| window.cg_bounds);
-            if !actual.is_some_and(|actual| {
-                slat_platform_api::legacy::rectangles_within_tolerance(frame, actual)
-            }) {
+            if !actual.is_some_and(|actual| slat_core::rectangles_within_tolerance(frame, actual)) {
                 self.retry_exit_layout();
                 return;
             }

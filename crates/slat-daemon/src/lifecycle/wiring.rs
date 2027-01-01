@@ -15,7 +15,8 @@ use crate::engine_host::{
 use crate::engine_loop::{InputSender, LoopWake, MainThreadInput};
 use crate::profile_store::SlotProfileStore;
 use serde_json::json;
-use slat_platform_api::legacy::{KeyBinding, LayoutConfig, RuleSet};
+use slat_core::{KeyBinding, LayoutConfig};
+use slat_platform_api::legacy::RuleSet;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

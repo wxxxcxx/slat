@@ -80,7 +80,7 @@ fn gestures_freeze_the_reveal_machine() {
         split.handle_rect.origin.y + split.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: split_point,
     });

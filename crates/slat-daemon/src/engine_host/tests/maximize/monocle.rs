@@ -340,7 +340,7 @@ fn monocle_enters_a_size_limited_target_centred_on_its_largest_admissible_frame(
     );
     assert_eq!(
         world.borrow().frames.get(&limited),
-        Some(&slat_platform_api::legacy::centered(
+        Some(&slat_core::centered(
             slat_platform_api::legacy::Size::new(800.0, 600.0),
             display
         )),
@@ -567,7 +567,7 @@ fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
             slat_platform_api::legacy::ChainEdge::First
         )),
         EngineCommandResult::Inserted {
-            outcome: Err(slat_platform_api::legacy::WindowInsertError::Busy),
+            outcome: Err(slat_core::WindowInsertError::Busy),
         }
     );
     assert_eq!(
@@ -575,7 +575,7 @@ fn tiling_navigation_and_layout_commands_are_noops_during_maximize() {
             slat_platform_api::legacy::LayoutRatioAction::Cycle,
         )),
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Busy,
+            outcome: slat_core::SlotProfileEditOutcome::Busy,
         }
     );
     assert_eq!(
@@ -603,7 +603,7 @@ pub(super) fn animated_monocle_host() -> (
     let standins = RecordingEngineStandIns::default();
     let (host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -738,10 +738,7 @@ fn monocle_exit_restores_siblings_only_after_target_cover_flight_ends() {
         "phase 4 unparks the target, hides its cover, then restores the sibling: {events:?}"
     );
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the sibling is back on screen after the landing"
     );
 }

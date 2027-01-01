@@ -148,11 +148,11 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
 
     let parked = world.borrow().frames[&WindowId(1)];
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
+        !slat_core::frame_is_visible(parked, &[display]),
         "the constrained target is parked offscreen: {parked:?}"
     );
     assert!(
-        !slat_platform_api::legacy::rectangles_within_tolerance(slot, parked),
+        !slat_core::rectangles_within_tolerance(slot, parked),
         "the target never lands in the slot it cannot fit"
     );
     let writes = world
@@ -172,7 +172,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
         presented
             .iter()
             .any(|(window_id, rect, _)| *window_id == LogicalWindowId(1)
-                && slat_platform_api::legacy::rectangles_within_tolerance(slot, *rect)),
+                && slat_core::rectangles_within_tolerance(slot, *rect)),
         "the cover takes the slot the real window cannot occupy"
     );
     assert!(
@@ -296,7 +296,7 @@ fn maximize_press_after_exit_uses_the_engine_focus_when_ax_focus_is_unreadable()
     // The exit invalidated the AX snapshot the focus read comes from.
     world.borrow_mut().fail_focused_window = true;
     assert!(
-        host.hotkey_should_consume(slat_platform_api::legacy::HotkeyAction::Maximize),
+        host.hotkey_should_consume(slat_core::HotkeyAction::Maximize),
         "a stale AX focus read must not hand the chord to the app"
     );
     assert_eq!(
@@ -414,7 +414,7 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     );
     let parked = world.borrow().frames[&window_id];
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
+        !slat_core::frame_is_visible(parked, &[display]),
         "the standard window is parked while Maximize is active: {parked:?}"
     );
     assert!(
@@ -439,7 +439,7 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     );
     let restored = world.borrow().frames[&window_id];
     assert!(
-        slat_platform_api::legacy::frame_is_visible(restored, &[display]),
+        slat_core::frame_is_visible(restored, &[display]),
         "exit pulls the already-parked window back even after its subrole changed: {restored:?}"
     );
     assert!(
@@ -460,7 +460,7 @@ fn maximize_exit_hands_a_covered_targets_motion_to_its_cover() {
     let stand_ins = RecordingEngineStandIns::default();
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
@@ -573,7 +573,7 @@ fn maximize_exit_lands_the_real_window_on_its_covers_endpoint() {
     let events = stand_ins.events.clone();
     let (mut host, world, _) = host_with_state_and_config(
         LayoutConfig {
-            space_padding: slat_platform_api::legacy::LayoutPadding {
+            space_padding: slat_core::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,

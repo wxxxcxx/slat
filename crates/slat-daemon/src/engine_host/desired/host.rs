@@ -1,5 +1,6 @@
 //! `EngineHost` integration for the engine-owned write settlement confirmer
 //! and desired-state ledger.
+use slat_platform_api::legacy::KnownSpacesExt;
 
 use crate::engine_host::{EngineDesktop, EngineHost};
 use slat_core::{Rect, WindowId};
@@ -256,7 +257,7 @@ where
             if entry.suspended_unstable.is_some() {
                 return false;
             }
-            if !slat_platform_api::legacy::rectangles_within_tolerance(entry.frame, observed) {
+            if !slat_core::rectangles_within_tolerance(entry.frame, observed) {
                 return false;
             }
         }

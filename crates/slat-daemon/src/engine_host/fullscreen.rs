@@ -3,8 +3,10 @@
 //! Fullscreen is a system window action owned by macOS, not by the tiling
 //! layout: these commands run even when tiling is off or Stage Manager pauses
 //! layout, and they never touch a Space's Monocle flag.
+use slat_platform_api::legacy::KnownSpacesExt;
 
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
 use slat_platform_api::legacy::{FullscreenOutcome, LiveWindow, SurfaceId};
 
 fn result(outcome: FullscreenOutcome) -> EngineCommandResult {

@@ -442,7 +442,7 @@ fn a_covered_appeared_window_confirmation_reasserts_with_a_park() {
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(world.borrow().frames[&window_id], &[display]),
+        !slat_core::frame_is_visible(world.borrow().frames[&window_id], &[display]),
         "the confirmation puts the real window back off screen"
     );
 }
@@ -454,10 +454,7 @@ fn an_onscreen_layout_correction_stays_a_place_without_eui_suppression() {
     let _ = host.scheduler.take_for_tick();
     let display = host.target_display().unwrap().visible_frame;
     let displaced = Rect::new(30.0, 50.0, 200.0, 150.0);
-    assert!(slat_platform_api::legacy::frame_is_visible(
-        displaced,
-        &[display]
-    ));
+    assert!(slat_core::frame_is_visible(displaced, &[display]));
     world.borrow_mut().frames.insert(WindowId(1), displaced);
     if let Some(live) = world
         .borrow_mut()

@@ -9,9 +9,8 @@ use super::tree_and_profiles::{
     effective_profile_ratios, persisted_profile_ratios, required_profile_ratios,
 };
 use crate::ProbeFailure;
-use slat_platform_api::legacy::{
-    DEFAULT_SLOT_RATIO, ProcessId, Rect, SpaceId, Window, WindowId, WindowLayer,
-};
+use slat_core::DEFAULT_SLOT_RATIO;
+use slat_platform_api::legacy::{ProcessId, Rect, SpaceId, Window, WindowId, WindowLayer};
 
 #[test]
 fn an_underlay_handle_never_lands_on_a_window_that_out_stacks_the_panel() {

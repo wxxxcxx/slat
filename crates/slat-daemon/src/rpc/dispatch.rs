@@ -191,7 +191,7 @@ pub(crate) fn dispatch_value<A: PlatformAssembly>(
                 domain::EngineCommandResult::ToggledFloating { layer } => RPCResponse::success(
                     request.id.clone(),
                     json!({
-                        "layer": layer.map(domain::WindowClass::as_str).unwrap_or("none")
+                        "layer": layer.map(slat_core::WindowClass::as_str).unwrap_or("none")
                     }),
                 ),
                 _ => RPCResponse::failure(

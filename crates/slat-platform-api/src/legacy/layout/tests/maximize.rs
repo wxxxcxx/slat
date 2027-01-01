@@ -1,11 +1,11 @@
 use super::support::{fixture, fixture_for};
 use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
-    WindowTileState, apply_maximize_exit_placements, apply_maximize_layout, maximize_target_rect,
+    apply_maximize_exit_placements, apply_maximize_layout, maximize_target_rect,
 };
-use crate::legacy::{
-    ContainerTree, LayoutConfig, LayoutPadding, LogicalWindowId, Rect, WindowLimits,
-};
+use crate::legacy::{LogicalWindowId, Rect, WindowLimits};
+use slat_core::ContainerTree;
+use slat_core::{LayoutConfig, LayoutPadding};
 use std::collections::BTreeMap;
 
 const MAXIMIZE_ANIMATED_IDS: [LogicalWindowId; 2] =
@@ -32,7 +32,7 @@ fn animated_maximize_fixture(
             left: ring,
             right: ring,
         },
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         ..LayoutConfig::default()
     });
     fixture.tree.insert_dwindle(ids, fixture.screen);
@@ -56,10 +56,10 @@ fn animated_maximize_fixture(
     memory.record_applied(
         ids[1],
         LayoutEffect::ParkedRealWindow {
-            offscreen_rect: crate::legacy::layout::calculate_offscreen_rect(
+            offscreen_rect: slat_core::calculate_offscreen_rect(
                 crate::legacy::Size::new(640.0, 480.0),
                 screen,
-                crate::legacy::OffscreenCorner::BottomRight,
+                slat_core::OffscreenCorner::BottomRight,
             ),
         },
     );
@@ -180,7 +180,7 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
             left: 6.0,
             right: 6.0,
         },
-        offscreen_corner: crate::legacy::OffscreenCorner::BottomRight,
+        offscreen_corner: slat_core::OffscreenCorner::BottomRight,
         ..LayoutConfig::default()
     });
     fixture.tree.insert_dwindle(&ids, fixture.screen);
@@ -229,10 +229,10 @@ fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
         .size;
     assert_eq!(
         fixture.state.borrow().windows[&ids[1]].frame,
-        Some(crate::legacy::layout::calculate_offscreen_rect(
+        Some(slat_core::calculate_offscreen_rect(
             other_size,
             screen,
-            crate::legacy::OffscreenCorner::BottomRight,
+            slat_core::OffscreenCorner::BottomRight,
         ))
     );
     assert_eq!(
@@ -271,10 +271,10 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         &mut fixture.standins,
     );
 
-    let target_park = crate::legacy::layout::calculate_offscreen_rect(
+    let target_park = slat_core::calculate_offscreen_rect(
         target_from.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     assert_eq!(
         fixture.state.borrow().windows[&ids[0]].frame,
@@ -307,10 +307,10 @@ fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_th
         .frame
         .expect("other window had a frame")
         .size;
-    let expected_park = crate::legacy::layout::calculate_offscreen_rect(
+    let expected_park = slat_core::calculate_offscreen_rect(
         other_size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     assert_eq!(
         fixture.state.borrow().windows[&ids[1]].frame,
@@ -522,15 +522,11 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
     let placements = [
         MaximizeExitPlacement {
             window_id: ids[0],
-            state: WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(target_return),
         },
         MaximizeExitPlacement {
             window_id: ids[1],
-            state: WindowTileState::Normal {
-                frame: Rect::new(500.0, 400.0, 640.0, 480.0),
-            },
+            state: LayoutEffect::PlaceRealWindow(Rect::new(500.0, 400.0, 640.0, 480.0)),
         },
     ];
     let report = apply_maximize_exit_placements(
@@ -566,7 +562,7 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
         crate::legacy::FlightIntent::Land
     );
     assert!(
-        !crate::legacy::frame_is_visible(report.standin_cover_flights[1].from, &[screen]),
+        !slat_core::frame_is_visible(report.standin_cover_flights[1].from, &[screen]),
         "the sibling starts from its offscreen push-out origin"
     );
     let events = fixture.state.borrow().events.clone();
@@ -624,9 +620,7 @@ fn maximize_exit_writes_instantly_when_animation_is_disabled() {
 
         let placements = [MaximizeExitPlacement {
             window_id: ids[0],
-            state: WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(target_return),
         }];
         let _report = apply_maximize_exit_placements(
             ids[0],
@@ -717,15 +711,11 @@ fn maximize_exit_keeps_a_neighbour_instant_even_when_its_remembered_leg_is_visib
     let placements = [
         MaximizeExitPlacement {
             window_id: ids[0],
-            state: WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(target_return),
         },
         MaximizeExitPlacement {
             window_id: ids[1],
-            state: WindowTileState::Normal {
-                frame: neighbour_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(neighbour_return),
         },
     ];
     let report = apply_maximize_exit_placements(

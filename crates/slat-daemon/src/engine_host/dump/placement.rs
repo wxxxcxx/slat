@@ -1,4 +1,8 @@
 use super::*;
+type LayoutMemory = slat_core::LayoutMemory<
+    slat_platform_api::legacy::LayoutEffect,
+    slat_platform_api::legacy::WindowLimits,
+>;
 
 pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     pub(in crate::engine_host) slot: Option<usize>,
@@ -7,7 +11,7 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     /// WindowServer bounds for the real window, read in the same dump call so
     /// the frame does not trail Slat's own writes behind the AX snapshot.
     pub(in crate::engine_host) real_bounds: Option<Rect>,
-    pub(in crate::engine_host) memory: &'a slat_platform_api::legacy::LayoutMemory,
+    pub(in crate::engine_host) memory: &'a LayoutMemory,
     pub(in crate::engine_host) focus_owner: &'a FocusOwner,
     /// The owning display of the Known Space, and the rule tier that named it.
     /// Both are `None` for an unowned Space.
@@ -16,19 +20,19 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
 }
 
 fn container_json(
-    node: &slat_platform_api::legacy::ContainerNode,
+    node: &slat_core::ContainerNode,
     focus_owner: FocusOwner,
     resolve_surface: &impl Fn(LogicalWindowId) -> Option<u32>,
 ) -> serde_json::Value {
     let container_id = ContainerId::tiling(node.id()).to_string();
     match node {
-        slat_platform_api::legacy::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
+        slat_core::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
             "containerId": container_id,
             "kind": "leaf",
             "windowId": resolve_surface(*window_id).map(|id| id.to_string()),
             "focused": focus_owner == FocusOwner::Tiling(*window_id),
         }),
-        slat_platform_api::legacy::ContainerNode::Split {
+        slat_core::ContainerNode::Split {
             orientation,
             children,
             ratios,
@@ -37,8 +41,8 @@ fn container_json(
             "containerId": container_id,
             "kind": "split",
             "orientation": match orientation {
-                slat_platform_api::legacy::SplitOrientation::Horizontal => "horizontal",
-                slat_platform_api::legacy::SplitOrientation::Vertical => "vertical",
+                slat_core::SplitOrientation::Horizontal => "horizontal",
+                slat_core::SplitOrientation::Vertical => "vertical",
             },
             "ratios": ratios,
             "focused": false,
@@ -373,21 +377,10 @@ where
                         DumpWindowPlacement {
                             slot: None,
                             layer: slat_ipc::DumpLayer::Floating,
-                            layout: view.layout_memory().state_for_window(*window_id).map(
-                                |state| match state {
-                                    slat_platform_api::legacy::WindowTileState::Normal {
-                                        frame,
-                                    }
-                                    | slat_platform_api::legacy::WindowTileState::Centered {
-                                        frame,
-                                        ..
-                                    } => frame,
-                                    slat_platform_api::legacy::WindowTileState::SnapshotProxy {
-                                        proxy_rect,
-                                        ..
-                                    } => proxy_rect,
-                                },
-                            ),
+                            layout: view
+                                .layout_memory()
+                                .applied(*window_id)
+                                .and_then(|effect| effect.flight_target()),
                             real_bounds: window_bounds.get(&surface).copied(),
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,

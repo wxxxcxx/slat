@@ -14,7 +14,8 @@ use super::toast::{
     toast_rect_for,
 };
 use slat_core::Rect;
-use slat_platform_api::legacy::{BackdropColor, BackdropState, PresentationColor, ToastConfig};
+use slat_core::{BackdropColor, PresentationColor, ToastConfig};
+use slat_platform_api::legacy::BackdropState;
 use slat_platform_api::{
     StandInControl, StandInControlState, StandInControlsPresentation, ToastColor, ToastPosition,
     ToastSpec, ToastText,
@@ -22,13 +23,13 @@ use slat_platform_api::{
 
 #[test]
 fn configured_backdrop_colors_replace_only_the_configured_state() {
-    let config = slat_platform_api::legacy::BackdropConfig {
+    let config = slat_core::BackdropConfig {
         enabled: true,
-        drag_source: slat_platform_api::legacy::BackdropStateConfig {
+        drag_source: slat_core::BackdropStateConfig {
             background: BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44),
             border: BackdropColor::Semantic(PresentationColor::Accent),
         },
-        ..slat_platform_api::legacy::BackdropConfig::default()
+        ..slat_core::BackdropConfig::default()
     };
     let presentation = BackdropPresentationSpec::from_config(&config);
     let source = presentation.style(BackdropState::DragSource);
@@ -47,11 +48,10 @@ fn configured_backdrop_colors_replace_only_the_configured_state() {
             .border
     );
 
-    let disabled =
-        BackdropPresentationSpec::from_config(&slat_platform_api::legacy::BackdropConfig {
-            enabled: false,
-            ..slat_platform_api::legacy::BackdropConfig::default()
-        });
+    let disabled = BackdropPresentationSpec::from_config(&slat_core::BackdropConfig {
+        enabled: false,
+        ..slat_core::BackdropConfig::default()
+    });
     for state in BackdropState::ALL {
         assert!(!disabled.style(state).is_visible(), "{state:?}");
     }
@@ -573,7 +573,7 @@ fn an_enabled_config_keeps_the_configured_duration_only() {
 fn an_enabled_config_carries_the_shadow_switch_and_the_stroke() {
     let config = ToastConfig {
         shadow: false,
-        stroke: slat_platform_api::legacy::ToastStrokeConfig {
+        stroke: slat_core::ToastStrokeConfig {
             color: BackdropColor::Semantic(PresentationColor::Accent),
             width: 2.0,
         },

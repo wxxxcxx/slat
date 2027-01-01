@@ -3,7 +3,8 @@ use super::super::{
     RuleSpaceTarget,
 };
 use super::support::slot;
-use crate::legacy::{LogicalWindowId, SpaceId, WindowClass};
+use crate::legacy::{LogicalWindowId, SpaceId};
+use slat_core::WindowClass;
 
 #[test]
 fn ledger_keeps_one_decision_per_window_and_drops_vanished_windows() {

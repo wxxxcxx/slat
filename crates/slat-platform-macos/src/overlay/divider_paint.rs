@@ -21,7 +21,8 @@ use objc2_core_foundation::{CGPoint, CGSize};
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{NSArray, NSNumber};
 use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
-use slat_platform_api::legacy::{RAIL_FADE_LOCATIONS, SplitHandlePlacement, SplitOrientation};
+use slat_core::SplitOrientation;
+use slat_platform_api::legacy::{RAIL_FADE_LOCATIONS, SplitHandlePlacement};
 
 /// The empty rail strip a divider grows its runs from: a gradient layer with
 /// no content of its own. Its shadow must spill past the strip's hairline

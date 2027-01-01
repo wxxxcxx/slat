@@ -57,8 +57,7 @@ fn pausing_drag_host() -> (
                 .is_some_and(|node| node.all_leaves().len() == 2)
         })
         .expect("the two-window tree exposes one root Split handle");
-    let horizontal =
-        placement.orientation == slat_platform_api::legacy::SplitOrientation::Horizontal;
+    let horizontal = placement.orientation == slat_core::SplitOrientation::Horizontal;
     let centre = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
@@ -89,7 +88,7 @@ fn a_split_handle_pause_keeps_the_cover_at_the_dragged_frame_until_release() {
     let (mut host, writer, snapshots, frames, parks, centre, horizontal) = pausing_drag_host();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: centre,
     });
@@ -240,7 +239,7 @@ fn a_split_handle_pause_keeps_the_cover_at_the_dragged_frame_until_release() {
 fn split_handle_suppression_survives_the_loop_boundary_that_clears_the_transition_set() {
     let (mut host, _writer, snapshots, _frames, parks, centre, horizontal) = pausing_drag_host();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: centre,
     });
@@ -283,7 +282,7 @@ fn split_handle_suppression_survives_the_loop_boundary_that_clears_the_transitio
 fn a_cancelled_split_handle_drag_lifts_its_parking_suppression() {
     let (mut host, _writer, _snapshots, _frames, _parks, centre, horizontal) = pausing_drag_host();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: centre,
     });

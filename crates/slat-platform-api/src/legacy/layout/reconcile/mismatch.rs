@@ -3,10 +3,11 @@ use super::super::effect::LayoutEffect;
 use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
 };
-use super::memory::{LayoutMemory, MismatchProgress};
+use super::memory::LayoutMemory;
 use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, Rect, WindowLimits,
 };
+use slat_core::MismatchProgress;
 use std::collections::BTreeMap;
 
 /// What one settled pass should do after it read a frame the already-applied

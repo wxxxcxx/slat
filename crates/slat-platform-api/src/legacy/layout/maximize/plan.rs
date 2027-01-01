@@ -2,16 +2,17 @@
 //! window from engine truth alone (Window Chain geometry + Layout Memory
 //! constraints), without reading live Accessibility facts for tiled slots.
 
-use super::super::containment::{WindowTileState, evaluate_window_state_with_frame};
+use super::super::containment::evaluate_layout_effect;
+use super::super::effect::LayoutEffect;
 use super::super::reconcile::LayoutMemory;
 use super::exit_placements::MaximizeExitPlacement;
-use crate::legacy::{
-    ContainerTree, LogicalWindowId, MaximizeExit, MaximizeLayer, Rect, WindowLimits,
-};
+use crate::legacy::{LogicalWindowId, Rect, WindowLimits};
+use slat_core::ContainerTree;
+use slat_core::{MaximizeExit, MaximizeLayer};
 
 /// Engine truth inputs for [`plan_maximize_exit_placements`].
 pub struct MaximizeExitPlanInput<'a> {
-    pub exit: &'a MaximizeExit,
+    pub exit: &'a MaximizeExit<LayoutEffect>,
     pub screen_bounds: Rect,
     pub tree: Option<&'a ContainerTree>,
     pub memory: Option<&'a LayoutMemory>,
@@ -49,7 +50,7 @@ pub fn plan_maximize_exit_placements(
     // Evaluate a tiled window against its slot with the constraints known
     // before Maximize began. Unknown constraints stay unconstrained: exit must
     // not invent a proxy from a frame it has not read.
-    let tiled_state = |window_id: LogicalWindowId| -> Option<WindowTileState> {
+    let tiled_state = |window_id: LogicalWindowId| -> Option<LayoutEffect> {
         let tree = tree?;
         let layouts = layouts.as_ref()?;
         let (node_id, _) = tree.find_leaf(window_id)?;
@@ -57,16 +58,10 @@ pub fn plan_maximize_exit_placements(
         let limits = memory
             .and_then(|memory| memory.known_limits(window_id))
             .unwrap_or_else(WindowLimits::unconstrained);
-        Some(evaluate_window_state_with_frame(
-            limits,
-            None,
-            container,
-            screen_bounds,
-            &config,
-        ))
+        Some(evaluate_layout_effect(limits, None, container, screen_bounds, &config).0)
     };
     let resolve_tiled =
-        |window_id: LogicalWindowId, recorded: Option<WindowTileState>, fallback: Rect| {
+        |window_id: LogicalWindowId, recorded: Option<LayoutEffect>, fallback: Rect| {
             // Known constraints decide the presentation outright. Only an
             // unknown constraint set falls back to the recorded proxy: it must
             // not expose a window that was parked because it did not fit, when
@@ -80,27 +75,23 @@ pub fn plan_maximize_exit_placements(
                         && limits.max_height_known
                 });
             let recorded_proxy =
-                recorded.filter(|state| matches!(state, WindowTileState::SnapshotProxy { .. }));
+                recorded.filter(|state| matches!(state, LayoutEffect::SnapshotProxy { .. }));
             match tiled_state(window_id) {
                 Some(state) if constraints_known => state,
                 Some(state) => recorded_proxy.unwrap_or(state),
-                None => recorded_proxy.unwrap_or(WindowTileState::Normal { frame: fallback }),
+                None => recorded_proxy.unwrap_or(LayoutEffect::PlaceRealWindow(fallback)),
             }
         };
 
     let target_state = match exit.layer {
         MaximizeLayer::Tiling => resolve_tiled(
             exit.target,
-            exit.target_return_state.clone(),
+            exit.target_return_state,
             exit.target_return_frame,
         ),
-        MaximizeLayer::Floating => {
-            exit.target_return_state
-                .clone()
-                .unwrap_or(WindowTileState::Normal {
-                    frame: exit.target_return_frame,
-                })
-        }
+        MaximizeLayer::Floating => exit
+            .target_return_state
+            .unwrap_or(LayoutEffect::PlaceRealWindow(exit.target_return_frame)),
     };
 
     let mut placements = Vec::new();
@@ -118,8 +109,8 @@ pub fn plan_maximize_exit_placements(
         if *window_id == exit.target {
             continue;
         }
-        let recorded = exit.parked_return_states.get(window_id).cloned();
-        let state = if let Some(frame) = exit.parked_return_frames.get(window_id) {
+        let recorded = exit.hidden_return_states.get(window_id).copied();
+        let state = if let Some(frame) = exit.hidden_return_frames.get(window_id) {
             resolve_tiled(*window_id, recorded, *frame)
         } else {
             match tiled_state(*window_id) {
@@ -132,19 +123,19 @@ pub fn plan_maximize_exit_placements(
             state,
         });
     }
-    for (window_id, frame) in &exit.parked_return_frames {
+    for (window_id, frame) in &exit.hidden_return_frames {
         if *window_id == exit.target || chain_ids.contains(window_id) {
             continue;
         }
         if skip_passed_through(*window_id) {
             continue;
         }
-        let recorded = exit.parked_return_states.get(window_id).cloned();
+        let recorded = exit.hidden_return_states.get(window_id).copied();
         let state = if is_floating(*window_id) {
             // A Floating Layer window never runs the tiled pass, so the only
             // state Layout Memory can hold for it is the Maximize write
             // itself. Its restore frame is the one the record kept.
-            WindowTileState::Normal { frame: *frame }
+            LayoutEffect::PlaceRealWindow(*frame)
         } else {
             resolve_tiled(*window_id, recorded, *frame)
         };

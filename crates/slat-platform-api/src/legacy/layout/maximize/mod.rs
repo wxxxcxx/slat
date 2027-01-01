@@ -4,14 +4,13 @@ mod plan;
 mod push_out;
 mod transition;
 
-use super::containment::calculate_offscreen_rect;
 use super::effect::{
     LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, finish_effect, prepare_effect,
     write_effect, write_effect_from_park,
 };
 use super::reconcile::{
-    LayoutMemory, MismatchOutcome, MismatchReport, handle_mismatch, in_place, report_error,
-    report_standin_dismissal,
+    LayoutMemory, LayoutMemoryExt, MismatchOutcome, MismatchReport, handle_mismatch, in_place,
+    report_error, report_standin_dismissal,
 };
 use super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
@@ -21,9 +20,10 @@ use super::transitions::{
     FrameTransition, cover_transition, park_at_for_effect, report_park_refused, write_park,
 };
 use crate::legacy::{
-    DiagnosticsReporting, LayoutConfig, LogicalWindowId, Rect, StandInPresenter, WindowReading,
-    WindowWriting, ids::legacy_logical_to_surface,
+    DiagnosticsReporting, LogicalWindowId, Rect, StandInPresenter, WindowReading, WindowWriting,
+    ids::legacy_logical_to_surface,
 };
+use slat_core::{LayoutConfig, calculate_offscreen_rect};
 use std::collections::BTreeMap;
 
 pub use exit_placements::{MaximizeExitPlacement, apply_maximize_exit_placements};
@@ -38,7 +38,7 @@ use transition::cover_visible_frame;
 pub struct MaximizeLayoutContext<'a> {
     pub window_ids: &'a [LogicalWindowId],
     pub target: LogicalWindowId,
-    /// Whether `MaximizeState::target_was_proxy` was set when entering.
+    /// Whether the maximize record held a target return state when entering.
     pub target_was_proxy: bool,
     pub screen_bounds: Rect,
     pub config: &'a LayoutConfig,
@@ -110,7 +110,7 @@ pub fn apply_maximize_layout(
             }
         };
         if crate::legacy::maximize_window_disposition(&live)
-            == crate::legacy::MaximizeWindowDisposition::LeaveVisible
+            == slat_core::MaximizeWindowDisposition::LeaveVisible
         {
             report.window_results.push(LayoutWindowReport {
                 window_id: *window_id,
@@ -136,10 +136,7 @@ pub fn apply_maximize_layout(
             LayoutEffect::ParkedRealWindow { offscreen_rect },
         ));
     }
-    let target_previous_effect_frame = memory
-        .last_applied
-        .get(&target)
-        .map(|effect| effect.frame());
+    let target_previous_effect_frame = memory.applied(target).map(|effect| effect.frame());
     // The target leaves the ring uncovered so the Underlay's `maximized`
     // border is visible below it. `screen_bounds` still owns parking, the
     // visibility check and the returned frames.
@@ -181,7 +178,7 @@ pub fn apply_maximize_layout(
         } else {
             live_frames.get(&window_id).copied().flatten()
         };
-        let last_applied = memory.last_applied.get(&window_id).copied();
+        let last_applied = memory.applied(window_id);
         let transition = FrameTransition::instant(live_frame, effect.frame());
         let already_applied = last_applied == Some(effect);
 
@@ -193,7 +190,7 @@ pub fn apply_maximize_layout(
         if window_id == target
             && !already_applied
             && animation_enabled
-            && crate::legacy::frame_is_visible(effect.frame(), &[screen_bounds])
+            && slat_core::frame_is_visible(effect.frame(), &[screen_bounds])
         {
             let reason = if last_applied.is_some() {
                 LayoutWindowReason::TargetChanged
@@ -222,15 +219,15 @@ pub fn apply_maximize_layout(
             let cover_frame = cover_visible_frame(last_applied, target, standins);
             let real_face = match last_applied {
                 Some(LayoutEffect::PlaceRealWindow(frame))
-                    if crate::legacy::frame_is_visible(frame, &[screen_bounds]) =>
+                    if slat_core::frame_is_visible(frame, &[screen_bounds]) =>
                 {
                     Some(frame)
                 }
                 _ => target_live_frame
-                    .filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds])),
+                    .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds])),
             };
             let target_really_on_screen = target_live_frame
-                .is_some_and(|frame| crate::legacy::frame_is_visible(frame, &[screen_bounds]));
+                .is_some_and(|frame| slat_core::frame_is_visible(frame, &[screen_bounds]));
             let park_face = if target_had_cover {
                 match cover_frame {
                     Some(face) if !target_really_on_screen => {

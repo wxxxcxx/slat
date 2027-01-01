@@ -6,7 +6,8 @@
 
 use super::ToastLevel;
 use super::{ToastColor, ToastPosition, ToastShadowSpec, ToastStrokeSpec};
-use crate::legacy::{PauseReason, WindowClass};
+use crate::legacy::PauseReason;
+use slat_core::WindowClass;
 
 /// Every literal the Toast can say (`.scratch/toast/spec.md` scenes 2–6). The
 /// copy lives here so the daemon never composes a sentence.
@@ -235,8 +236,8 @@ impl super::ToastText {
     }
 
     /// Warning toast for a ratio edit that could not execute.
-    pub fn ratio_edit_refused(outcome: crate::legacy::SlotProfileEditOutcome) -> Option<Self> {
-        use crate::legacy::SlotProfileEditOutcome::*;
+    pub fn ratio_edit_refused(outcome: slat_core::SlotProfileEditOutcome) -> Option<Self> {
+        use slat_core::SlotProfileEditOutcome::*;
         let message = match outcome {
             Applied => return None,
             NoFocusedTilingWindow => "Only tiled windows can resize ratio",
@@ -300,8 +301,8 @@ impl super::ToastText {
     }
 
     /// Warning toast for a floating move that could not execute.
-    pub fn floating_move_refused(outcome: crate::legacy::FloatingMoveOutcome) -> Option<Self> {
-        use crate::legacy::FloatingMoveOutcome::*;
+    pub fn floating_move_refused(outcome: slat_core::FloatingMoveOutcome) -> Option<Self> {
+        use slat_core::FloatingMoveOutcome::*;
         let message = match outcome {
             Applied | Clamped(_) => return None,
             NoFloatingFocus => "No focused floating window",
@@ -312,8 +313,8 @@ impl super::ToastText {
     }
 
     /// Warning toast for a window insert command that could not execute.
-    pub fn insert_refused(error: crate::legacy::WindowInsertError) -> Self {
-        use crate::legacy::WindowInsertError::*;
+    pub fn insert_refused(error: slat_core::WindowInsertError) -> Self {
+        use slat_core::WindowInsertError::*;
         let message = match error {
             NoFocusedWindow => "No focused window",
             Busy => "Layout busy, try again",
@@ -338,27 +339,21 @@ impl super::ToastSpec {
     /// `durationMs`, the shadow switch and the stroke (plus the position, which
     /// has one legal value); every geometric value stays a built-in default so
     /// a user cannot turn the Toast into a full-screen billboard.
-    pub fn from_config(config: &crate::legacy::ToastConfig) -> Option<Self> {
-        fn color(value: crate::legacy::BackdropColor) -> ToastColor {
-            use crate::legacy::PresentationColor;
+    pub fn from_config(config: &slat_core::ToastConfig) -> Option<Self> {
+        fn color(value: slat_core::BackdropColor) -> ToastColor {
+            use slat_core::PresentationColor;
             match value {
-                crate::legacy::BackdropColor::None => ToastColor::None,
-                crate::legacy::BackdropColor::Semantic(PresentationColor::White) => {
-                    ToastColor::White
-                }
-                crate::legacy::BackdropColor::Semantic(PresentationColor::Label) => {
-                    ToastColor::Label
-                }
-                crate::legacy::BackdropColor::Semantic(PresentationColor::Accent) => {
-                    ToastColor::Accent
-                }
-                crate::legacy::BackdropColor::Semantic(PresentationColor::Rgba(
+                slat_core::BackdropColor::None => ToastColor::None,
+                slat_core::BackdropColor::Semantic(PresentationColor::White) => ToastColor::White,
+                slat_core::BackdropColor::Semantic(PresentationColor::Label) => ToastColor::Label,
+                slat_core::BackdropColor::Semantic(PresentationColor::Accent) => ToastColor::Accent,
+                slat_core::BackdropColor::Semantic(PresentationColor::Rgba(
                     red,
                     green,
                     blue,
                     alpha,
                 )) => ToastColor::Rgba(red, green, blue, alpha),
-                crate::legacy::BackdropColor::Rgba(red, green, blue, alpha) => {
+                slat_core::BackdropColor::Rgba(red, green, blue, alpha) => {
                     ToastColor::Rgba(red, green, blue, alpha)
                 }
             }
@@ -366,13 +361,13 @@ impl super::ToastSpec {
         config.enabled.then(|| Self {
             duration_ms: config.duration_ms,
             position: match config.position {
-                crate::legacy::ToastPosition::TopLeft => ToastPosition::TopLeft,
-                crate::legacy::ToastPosition::TopCenter => ToastPosition::TopCenter,
-                crate::legacy::ToastPosition::TopRight => ToastPosition::TopRight,
-                crate::legacy::ToastPosition::Center => ToastPosition::Center,
-                crate::legacy::ToastPosition::BottomLeft => ToastPosition::BottomLeft,
-                crate::legacy::ToastPosition::BottomCenter => ToastPosition::BottomCenter,
-                crate::legacy::ToastPosition::BottomRight => ToastPosition::BottomRight,
+                slat_core::ToastPosition::TopLeft => ToastPosition::TopLeft,
+                slat_core::ToastPosition::TopCenter => ToastPosition::TopCenter,
+                slat_core::ToastPosition::TopRight => ToastPosition::TopRight,
+                slat_core::ToastPosition::Center => ToastPosition::Center,
+                slat_core::ToastPosition::BottomLeft => ToastPosition::BottomLeft,
+                slat_core::ToastPosition::BottomCenter => ToastPosition::BottomCenter,
+                slat_core::ToastPosition::BottomRight => ToastPosition::BottomRight,
             },
             shadow: ToastShadowSpec {
                 enabled: config.shadow,

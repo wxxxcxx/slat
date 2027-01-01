@@ -25,9 +25,9 @@
 
 use super::*;
 use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
-use slat_platform_api::legacy::{
-    Rect, SlotProfile, StandInMode, WriteIntent, calculate_offscreen_rect, cover_transition,
-};
+use slat_core::{SlotProfile, calculate_offscreen_rect};
+use slat_platform_api::legacy::LayoutMemoryExt;
+use slat_platform_api::legacy::{Rect, StandInMode, WriteIntent, cover_transition};
 
 /// One dragged cascade window covered by the Split Handle drag.
 #[derive(Debug, Clone, Copy)]

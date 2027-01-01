@@ -55,7 +55,7 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
         "closing the target leaves no residual offscreen effect for the neighbour"
     );
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
+        slat_core::frame_is_visible(
             world.borrow().frames[&WindowId(2)],
             &[Rect::new(0.0, 0.0, 1_000.0, 800.0)]
         ),
@@ -83,10 +83,7 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
 
     assert_eq!(host.graceful_restore(), 0);
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "shutdown must pull Maximize's temporarily parked neighbour back on screen: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -286,10 +283,7 @@ fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
     );
     assert!(
         world.borrow().frames.get(&WindowId(2)).is_none_or(|frame| {
-            !slat_platform_api::legacy::frame_is_visible(
-                *frame,
-                &[host.target_display().unwrap().visible_frame],
-            )
+            !slat_core::frame_is_visible(*frame, &[host.target_display().unwrap().visible_frame])
         }),
         "the refused restore leaves the window outside the visible area"
     );
@@ -364,10 +358,7 @@ fn returning_to_maximized_space_still_restores_its_layout_and_parked_windows() {
     );
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the Space's parked neighbour is restored on explicit exit: {:?}",
         world.borrow().frames[&WindowId(2)]
     );
@@ -412,10 +403,7 @@ fn hiding_the_maximized_target_restores_parked_neighbours() {
     assert!(host.spaces.maximize_for_space(SpaceId(7)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "hiding the maximized app restores its parked neighbours: {:?}",
         world.borrow().frames[&WindowId(2)]
     );

@@ -1,5 +1,6 @@
 use super::*;
 use slat_platform_api::StandInSpaceFacts;
+use slat_platform_api::legacy::LayoutMemoryExt;
 
 /// Adapts the domain layout memory to the semantic Stand-In Space Reconcile
 /// facts the stand-in host port reads.

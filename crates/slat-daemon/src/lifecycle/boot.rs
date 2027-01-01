@@ -25,7 +25,7 @@ pub(crate) fn run<A: PlatformAssembly>(config: LifecycleConfig, assembly: A) -> 
         }
     };
     let document = load_startup_document(&config_path);
-    let layout_config: slat_platform_api::legacy::LayoutConfig = document.layout;
+    let layout_config: slat_core::LayoutConfig = document.layout;
     let rule_set = document.rule_set;
     let profile_path = std::env::var_os("SLAT_PROFILE_PATH")
         .map(PathBuf::from)

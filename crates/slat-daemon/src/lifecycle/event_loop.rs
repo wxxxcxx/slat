@@ -7,8 +7,8 @@ use crate::engine_loop::{self, InputSender, LoopDemand, MainThreadCall, MainThre
 use crate::hotkey_router::request_for_binding;
 use crate::rpc::dispatch_value;
 use serde_json::{Value, json};
+use slat_core::KeyBinding;
 use slat_ipc::{EngineLoopStatus, RPCMethod, RPCResponse};
-use slat_platform_api::legacy::KeyBinding;
 use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
@@ -41,24 +41,24 @@ pub(crate) fn install_hotkeys<A: PlatformAssembly>(
                 // panic; `hotkey_consume_decision` then never drops the press.
                 let conditional = matches!(
                     action_id,
-                    slat_platform_api::legacy::HotkeyAction::Maximize
-                        | slat_platform_api::legacy::HotkeyAction::EnterFullscreen
-                        | slat_platform_api::legacy::HotkeyAction::ExitFullscreen
-                        | slat_platform_api::legacy::HotkeyAction::ToggleFullscreen
-                        | slat_platform_api::legacy::HotkeyAction::CloseWindow
-                        | slat_platform_api::legacy::HotkeyAction::QuitApp
+                    slat_core::HotkeyAction::Maximize
+                        | slat_core::HotkeyAction::EnterFullscreen
+                        | slat_core::HotkeyAction::ExitFullscreen
+                        | slat_core::HotkeyAction::ToggleFullscreen
+                        | slat_core::HotkeyAction::CloseWindow
+                        | slat_core::HotkeyAction::QuitApp
                 );
                 let eligibility = shared_engine.try_borrow().ok().and_then(|engine| {
                     conditional.then(|| engine.hotkey_should_consume(action_id))
                 });
                 let consume = hotkey_consume_decision(action_id, eligibility);
                 if consume {
-                    if action_id == slat_platform_api::legacy::HotkeyAction::SwitchSpace {
+                    if action_id == slat_core::HotkeyAction::SwitchSpace {
                         // Relative `alt+[` / `alt+]` presses accumulate net steps
                         // instead of overwriting each other; absolute `alt+1..9`
                         // targets replace any pending relative count.
                         match &action.command {
-                            slat_platform_api::legacy::HotkeyCommand::SwitchSpace(
+                            slat_core::HotkeyCommand::SwitchSpace(
                                 slat_platform_api::legacy::SpaceTarget::Step(step)
                                 | slat_platform_api::legacy::SpaceTarget::StepWrap(step),
                             ) => {
@@ -126,7 +126,7 @@ pub(crate) fn start_engine_loop<A: PlatformAssembly>(
                 MainThreadInput::Hotkey(action) => {
                     hotkey_sequence += 1;
                     let hotkey_action = action.command.action();
-                    let is_quit = hotkey_action == slat_platform_api::legacy::HotkeyAction::Quit;
+                    let is_quit = hotkey_action == slat_core::HotkeyAction::Quit;
                     if is_quit {
                         assembly.stop_hotkeys(&mut hotkeys.borrow_mut());
                         log_event(
@@ -217,10 +217,10 @@ pub(crate) fn start_engine_loop<A: PlatformAssembly>(
                     switch_pending.store(false, Ordering::Relaxed);
                     if let Some(mut binding) = superseding_switch {
                         let (is_relative, wrap) = match binding.command {
-                            slat_platform_api::legacy::HotkeyCommand::SwitchSpace(
+                            slat_core::HotkeyCommand::SwitchSpace(
                                 slat_platform_api::legacy::SpaceTarget::Step(_),
                             ) => (true, false),
-                            slat_platform_api::legacy::HotkeyCommand::SwitchSpace(
+                            slat_core::HotkeyCommand::SwitchSpace(
                                 slat_platform_api::legacy::SpaceTarget::StepWrap(_),
                             ) => (true, true),
                             _ => (false, false),
@@ -233,10 +233,9 @@ pub(crate) fn start_engine_loop<A: PlatformAssembly>(
                                     .borrow()
                                     .resolve_multi_step_space(step_delta, wrap)
                             {
-                                binding.command =
-                                    slat_platform_api::legacy::HotkeyCommand::SwitchSpace(
-                                        slat_platform_api::legacy::SpaceTarget::Id(target_space),
-                                    );
+                                binding.command = slat_core::HotkeyCommand::SwitchSpace(
+                                    slat_platform_api::legacy::SpaceTarget::Id(target_space),
+                                );
                             }
                             hotkey_sequence += 1;
                             let _ = dispatch_hotkey_binding(

@@ -10,8 +10,8 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWindowLevel,
 };
 use slat_core::WindowId;
+use slat_core::{BackdropColor, PresentationColor};
 use slat_platform_api::PlatformWindow;
-use slat_platform_api::legacy::{BackdropColor, PresentationColor};
 
 pub(crate) const fn material(value: PresentationMaterial) -> NSVisualEffectMaterial {
     match value {

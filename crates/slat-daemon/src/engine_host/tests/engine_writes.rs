@@ -129,7 +129,7 @@ fn engine_converge_covers_slot_profile_ratio_changes() {
     assert!(matches!(
         result,
         EngineCommandResult::SlotProfileEdited {
-            outcome: slat_platform_api::legacy::SlotProfileEditOutcome::Applied
+            outcome: slat_core::SlotProfileEditOutcome::Applied
         }
     ));
     let expected = expected_tree_layout(&host, WindowId(1));
@@ -228,12 +228,12 @@ fn engine_converge_covers_maximize_and_parks_the_siblings_behind_covers() {
         "the engine wrote the maximized frame: {maximized:?} vs {tiled:?}"
     );
     assert!(
-        slat_platform_api::legacy::frame_is_visible(maximized, &[display]),
+        slat_core::frame_is_visible(maximized, &[display]),
         "the maximized target is on screen: {maximized:?}"
     );
     let sibling = world.borrow().frames[&WindowId(2)];
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(sibling, &[display]),
+        !slat_core::frame_is_visible(sibling, &[display]),
         "the sibling parks offscreen behind its cover: {sibling:?}"
     );
 }

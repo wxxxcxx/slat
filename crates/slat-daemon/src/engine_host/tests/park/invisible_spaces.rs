@@ -150,7 +150,7 @@ fn an_appeared_window_that_cannot_fit_is_parked_from_its_live_limits() {
 
     let parked = world.borrow().frames[&window_id];
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
+        !slat_core::frame_is_visible(parked, &[display]),
         "the real window is parked instead of staying on its default frame: {parked:?}"
     );
     let view = current_view(&host.spaces);
@@ -201,10 +201,7 @@ fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
     let (_, cover_rect, _) =
         presented.expect("the Slot is covered before the real window is parked");
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            cover_rect,
-            &[host.target_display().unwrap().visible_frame]
-        ),
+        slat_core::frame_is_visible(cover_rect, &[host.target_display().unwrap().visible_frame]),
         "the cover sits in the Slot, not at the offscreen park frame: {cover_rect:?}"
     );
     assert!(

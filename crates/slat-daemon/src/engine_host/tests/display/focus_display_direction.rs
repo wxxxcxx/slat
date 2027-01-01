@@ -316,15 +316,15 @@ fn focus_display_falls_back_to_the_next_live_window_after_the_frontmost_window_v
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::in_space(SpaceId(8))
-            .tiled(slat_platform_api::legacy::ContainerNode::split(
+            .tiled(slat_core::ContainerNode::split(
                 slat_platform_api::legacy::NodeId(500),
-                slat_platform_api::legacy::SplitOrientation::Horizontal,
+                slat_core::SplitOrientation::Horizontal,
                 vec![
-                    slat_platform_api::legacy::ContainerNode::leaf(
+                    slat_core::ContainerNode::leaf(
                         slat_platform_api::legacy::NodeId(501),
                         LogicalWindowId(1),
                     ),
-                    slat_platform_api::legacy::ContainerNode::leaf(
+                    slat_core::ContainerNode::leaf(
                         slat_platform_api::legacy::NodeId(502),
                         LogicalWindowId(2),
                     ),
@@ -411,15 +411,15 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
     import_world(
         &mut host.spaces,
         KnownSpaceWorld::in_space(SpaceId(8))
-            .tiled(slat_platform_api::legacy::ContainerNode::split(
+            .tiled(slat_core::ContainerNode::split(
                 slat_platform_api::legacy::NodeId(500),
-                slat_platform_api::legacy::SplitOrientation::Horizontal,
+                slat_core::SplitOrientation::Horizontal,
                 vec![
-                    slat_platform_api::legacy::ContainerNode::leaf(
+                    slat_core::ContainerNode::leaf(
                         slat_platform_api::legacy::NodeId(501),
                         LogicalWindowId(1),
                     ),
-                    slat_platform_api::legacy::ContainerNode::leaf(
+                    slat_core::ContainerNode::leaf(
                         slat_platform_api::legacy::NodeId(502),
                         LogicalWindowId(2),
                     ),

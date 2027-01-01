@@ -66,7 +66,7 @@ pub(crate) fn parse_layout_request(
         (Some("profileSet"), 3) => {
             let slot = params.get("slot")?.parse().ok()?;
             let ratio = params.get("ratio")?.parse().ok()?;
-            slat_platform_api::legacy::SlotProfile::is_valid_ratio(ratio)
+            slat_core::SlotProfile::is_valid_ratio(ratio)
                 .then_some(LayoutRequest::ProfileSet { slot, ratio })
         }
         (Some(RATIO_CYCLE_OPERATION), 1) => Some(LayoutRequest::Ratio(

@@ -16,7 +16,8 @@
 use objc2::rc::Retained;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
-use slat_platform_api::legacy::{PresentationColor, SlotDragHandlePresentationSpec};
+use slat_core::PresentationColor;
+use slat_platform_api::legacy::SlotDragHandlePresentationSpec;
 
 use super::overlay::place_layer;
 
@@ -182,7 +183,8 @@ mod tests {
         slot_grip_layer,
     };
     use objc2_core_graphics::CGColor;
-    use slat_platform_api::legacy::{InteractionPresentationSpec, PresentationColor};
+    use slat_core::PresentationColor;
+    use slat_platform_api::legacy::InteractionPresentationSpec;
 
     /// ADR-0043 §3: the three states map to the spec's color table, nothing
     /// else decides a grip color.

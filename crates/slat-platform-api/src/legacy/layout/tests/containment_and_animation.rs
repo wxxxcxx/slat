@@ -1,8 +1,11 @@
 use super::support::{fixture, run};
 use crate::legacy::layout::{
-    LayoutMemory, WindowTileState, evaluate_window_state, rectangles_within_tolerance,
+    LayoutEffect, LayoutMemory, evaluate_layout_effect, evaluate_placement_with_limits,
 };
-use crate::legacy::{ContainerTree, LayoutConfig, LogicalWindowId, Rect, WindowLimits};
+use crate::legacy::{LogicalWindowId, Rect, WindowLimits};
+use slat_core::ContainerTree;
+use slat_core::rectangles_within_tolerance;
+use slat_core::{LayoutConfig, PlacementOutcome};
 
 #[test]
 fn rectangle_tolerance_counts_the_exact_boundary_as_equal() {
@@ -38,7 +41,6 @@ fn rectangle_tolerance_counts_the_exact_boundary_as_equal() {
 ///   container keeps the real window.
 #[test]
 fn unknown_limits_keep_the_live_frame_projection_and_stay_unbounded() {
-    use crate::legacy::layout::evaluate_window_state_with_frame;
     use crate::legacy::{Size, WindowLimits};
 
     let config = LayoutConfig::default();
@@ -46,31 +48,33 @@ fn unknown_limits_keep_the_live_frame_projection_and_stay_unbounded() {
 
     // Unknown minimum, live frame wider than the slot: the window would
     // have to shrink below its current size, so it is parked as a proxy.
-    let parked = evaluate_window_state_with_frame(
+    let parked = evaluate_layout_effect(
         WindowLimits::unknown(),
         Some(Rect::new(0.0, 0.0, 900.0, 600.0)),
         Rect::new(0.0, 0.0, 400.0, 600.0),
         screen,
         &config,
-    );
+    )
+    .0;
     assert!(
-        matches!(parked, WindowTileState::SnapshotProxy { .. }),
+        matches!(parked, LayoutEffect::SnapshotProxy { .. }),
         "an unknown minimum must not assume the window can shrink: {parked:?}"
     );
 
     // Unknown minimum, live frame fits: nothing is parked.
-    let normal = evaluate_window_state_with_frame(
+    let normal = evaluate_layout_effect(
         WindowLimits::unknown(),
         Some(Rect::new(0.0, 0.0, 400.0, 600.0)),
         Rect::new(0.0, 0.0, 400.0, 600.0),
         screen,
         &config,
-    );
-    assert!(matches!(normal, WindowTileState::Normal { .. }));
+    )
+    .0;
+    assert!(matches!(normal, LayoutEffect::PlaceRealWindow(_)));
 
     // Unknown maximum: a container larger than any plausible bound is not
     // rejected, because the pass treats the maximum as unbounded.
-    let unbounded = evaluate_window_state_with_frame(
+    let unbounded = evaluate_placement_with_limits(
         WindowLimits {
             min_width: None,
             min_height: None,
@@ -83,22 +87,19 @@ fn unknown_limits_keep_the_live_frame_projection_and_stay_unbounded() {
         },
         Some(Rect::new(0.0, 0.0, 400.0, 600.0)),
         Rect::new(0.0, 0.0, 1900.0, 1000.0),
-        screen,
-        &config,
     );
     assert!(
-        matches!(unbounded, WindowTileState::Normal { .. }),
+        matches!(unbounded, PlacementOutcome::Normal { .. }),
         "an unknown maximum is unbounded for this pass: {unbounded:?}"
     );
 
     // Sanity: a known finite maximum still clamps.
-    let clamped = evaluate_window_state(
+    let clamped = evaluate_placement_with_limits(
         WindowLimits::from_sizes(None, Some(Size::new(800.0, 600.0))),
+        None,
         Rect::new(0.0, 0.0, 1900.0, 1000.0),
-        screen,
-        &config,
     );
-    assert!(!matches!(clamped, WindowTileState::Normal { .. }));
+    assert!(!matches!(clamped, PlacementOutcome::Normal { .. }));
 }
 /// Ticket 08 retired the application's own animation for the tiled path:
 /// an on-screen real→real move is instant even with `windowFrameAnimation`

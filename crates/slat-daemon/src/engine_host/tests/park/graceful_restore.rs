@@ -575,14 +575,13 @@ fn graceful_restore_centers_a_background_space_window_on_its_own_display() {
 
     assert_eq!(host.graceful_restore(), 0);
 
-    let expected =
-        slat_platform_api::legacy::centered(slat_platform_api::legacy::RESTORE_SIZE, other);
+    let expected = slat_core::centered(slat_core::RESTORE_SIZE, other);
     assert_eq!(
         world.borrow().frames[&WindowId(1)],
         expected,
         "the window is centred on the display that owns its Space"
     );
-    assert!(!slat_platform_api::legacy::frame_is_visible(
+    assert!(!slat_core::frame_is_visible(
         world.borrow().frames[&WindowId(1)],
         &[active]
     ));

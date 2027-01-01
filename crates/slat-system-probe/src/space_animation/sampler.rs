@@ -13,18 +13,18 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) fn mode(self) -> slat_platform_api::legacy::SpaceSwitchAnimation {
+    pub(super) fn mode(self) -> slat_core::SpaceSwitchAnimation {
         match self {
-            Self::System => slat_platform_api::legacy::SpaceSwitchAnimation::System,
-            Self::Stretch { .. } => slat_platform_api::legacy::SpaceSwitchAnimation::Stretch,
-            Self::Instant => slat_platform_api::legacy::SpaceSwitchAnimation::Instant,
+            Self::System => slat_core::SpaceSwitchAnimation::System,
+            Self::Stretch { .. } => slat_core::SpaceSwitchAnimation::Stretch,
+            Self::Instant => slat_core::SpaceSwitchAnimation::Instant,
         }
     }
 
     pub(super) fn duration_ms(self) -> u32 {
         match self {
             Self::Stretch { duration_ms, .. } => duration_ms,
-            _ => slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+            _ => slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         }
     }
 

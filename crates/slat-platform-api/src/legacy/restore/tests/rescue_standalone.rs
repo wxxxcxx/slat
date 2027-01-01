@@ -1,9 +1,10 @@
 //! `try_orphan_rescue` propagates enumeration failures and `standalone_rescue`
 //! rescues offscreen orphans across every Space without an engine behind it.
 
-use super::super::{RESCUE_SIZE, RestoreService, centered, is_offscreen};
+use super::super::RestoreService;
 use super::support::{FakeWorld, VISIBLE, fake};
 use crate::legacy::{DiagnosticEvent, DiagnosticLevel, LogicalWindowId, ReadError, Rect, SpaceId};
+use slat_core::{RESCUE_SIZE, RescueOutcome, RescueSummary, centered, is_offscreen};
 use std::time::Duration;
 
 const OFFSCREEN: Rect = Rect::new(2_000.0, 100.0, 500.0, 400.0);
@@ -97,7 +98,7 @@ fn try_orphan_rescue_returns_the_enumeration_error_instead_of_an_empty_outcome()
     desktop.0.lock().unwrap().fail_enumerations = 1;
     let outcome =
         RestoreService::new(&desktop, &desktop, &writer, &diagnostics).orphan_rescue(parked);
-    assert_eq!(outcome, crate::legacy::RescueOutcome::new(0, 0, 0, 0));
+    assert_eq!(outcome, RescueOutcome::new(0, 0, 0, 0));
 }
 
 #[test]
@@ -216,7 +217,7 @@ fn standalone_rescue_rereads_missing_ax_facts_before_moving_a_background_orphan(
 
     // The snapshot frame alone is enough to see the window is offscreen; the
     // refresh only restores the facts needed to judge whether it may move.
-    assert_eq!(outcome, crate::legacy::RescueOutcome::new(1, 1, 1, 1));
+    assert_eq!(outcome, RescueOutcome::new(1, 1, 1, 1));
     assert_eq!(
         standalone.world().frames[&LogicalWindowId(1)],
         centered(RESCUE_SIZE, VISIBLE)
@@ -238,7 +239,7 @@ fn standalone_rescue_skips_a_window_the_direct_read_cannot_find() {
 
     assert_eq!(
         outcome,
-        crate::legacy::RescueOutcome::new(1, 0, 0, 0),
+        RescueOutcome::new(1, 0, 0, 0),
         "no fresh read, no write"
     );
     assert!(standalone.world().writes.is_empty());
@@ -259,7 +260,7 @@ fn standalone_rescue_still_attempts_the_write_when_the_direct_read_fails() {
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
-    assert_eq!(outcome, crate::legacy::RescueOutcome::new(1, 1, 1, 1));
+    assert_eq!(outcome, RescueOutcome::new(1, 1, 1, 1));
     assert_eq!(
         standalone.world().frames[&LogicalWindowId(1)],
         centered(RESCUE_SIZE, VISIBLE),
@@ -289,8 +290,8 @@ fn standalone_rescue_counts_a_refused_write_after_a_failed_direct_read() {
 
     let outcome = standalone.service().standalone_rescue().unwrap();
 
-    assert_eq!(outcome, crate::legacy::RescueOutcome::new(1, 1, 1, 0));
-    let summary = crate::legacy::RescueSummary::describe(outcome);
+    assert_eq!(outcome, RescueOutcome::new(1, 1, 1, 0));
+    let summary = RescueSummary::describe(outcome);
     assert!(summary.is_failure);
     assert!(
         !summary.message.contains("Nothing to rescue"),

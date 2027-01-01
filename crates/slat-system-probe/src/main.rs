@@ -24,17 +24,19 @@ pub(crate) use objc2_core_graphics::{
 pub(crate) use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString,
 };
+pub(crate) use slat_core::{
+    FloatingGeometry, GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, LayoutConfig,
+    LayoutPadding, PlacementOutcome, frame_is_visible, is_offscreen,
+};
 pub(crate) use slat_platform_api::legacy::{
     BackdropPresenting, BackdropState, Capture, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult, EngineFacts,
-    FloatingGeometry, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
-    KeyChord, KnownSpaces, LayoutConfig, LayoutPadding, LogicalWindowId, PermissionReading, Point,
+    FocusDirection, FocusOwner, LayoutEffect, LogicalWindowId, PermissionReading, Point,
     PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
     RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StandInContent,
     StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
     WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowSpaceMoving,
-    WindowTileState, WindowWriting, WriteIntent, evaluate_window_state, frame_is_visible,
-    is_offscreen,
+    WindowWriting, WriteIntent, evaluate_layout_effect, evaluate_placement_with_limits,
 };
 use slat_platform_macos::{BackdropPresentationSpec, StandInPresentationSpec};
 pub(crate) use slat_platform_macos::{
@@ -57,6 +59,11 @@ pub(crate) use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub(crate) use std::sync::{Arc, Mutex};
 pub(crate) use std::thread;
 pub(crate) use std::time::{Duration, Instant};
+
+pub(crate) type KnownSpaces = slat_core::KnownSpaces<
+    slat_platform_api::legacy::LayoutEffect,
+    slat_platform_api::legacy::WindowLimits,
+>;
 
 pub(crate) const WINDOW_MARKER: &str = "Slat System Probe";
 pub(crate) const MIN_SIZE: f64 = 320.0;

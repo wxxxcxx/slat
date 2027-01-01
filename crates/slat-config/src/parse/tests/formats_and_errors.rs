@@ -1,6 +1,7 @@
 use super::super::{ConfigFormat, load_document, load_from_source, load_value};
 use super::support::{PARITY_TOML, PARITY_YAML, parse, parse_value};
-use slat_platform_api::legacy::{HotkeyCommand, LayoutConfig, RuleSet};
+use slat_core::RuleSet;
+use slat_core::{HotkeyCommand, LayoutConfig};
 
 #[test]
 fn load_from_source_falls_back_to_the_bundled_chunk_then_built_in_defaults() {
@@ -157,7 +158,7 @@ fn json_toml_and_yaml_documents_are_field_for_field_equal() {
     );
     assert_eq!(
         expected.rule_set.rules[0].action,
-        slat_platform_api::legacy::RuleAction::Floating
+        slat_core::RuleAction::Floating
     );
     assert_eq!(expected.layout.key_bindings.len(), 2);
     assert_eq!(expected.layout.space_switch_animation.as_str(), "stretch");

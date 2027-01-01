@@ -1,4 +1,4 @@
-use slat_platform_api::legacy::{KeyBinding, KeyBindingTable, KeyModifiers};
+use slat_core::{KeyBinding, KeyBindingTable, KeyModifiers};
 use std::rc::Rc;
 
 /// Returns whether the matched event was consumed. `false` leaves the original

@@ -87,8 +87,8 @@ fn maximize_layout_centres_a_target_whose_limits_cannot_fill_the_visible_frame()
         ))
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(expected))
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(expected))
     );
     // The read limits are the pass's newest fact, so the next transition check
     // and the exit both judge the centred frame against them.
@@ -152,7 +152,7 @@ fn maximize_layout_keeps_the_full_bleed_target_when_the_limits_are_unreadable() 
 #[test]
 fn maximized_border_hugs_the_padded_target_ring_for_a_constrained_window() {
     let visible = Rect::new(0.0, 0.0, 1920.0, 1080.0);
-    let padding = crate::legacy::LayoutPadding {
+    let padding = slat_core::LayoutPadding {
         top: 4.0,
         bottom: 10.0,
         left: 2.0,

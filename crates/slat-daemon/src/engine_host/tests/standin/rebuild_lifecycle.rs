@@ -560,7 +560,7 @@ fn a_closed_window_dismisses_its_standin() {
 #[test]
 fn disabling_the_feature_restores_the_plain_standin() {
     let config = LayoutConfig {
-        standin_controls: slat_platform_api::legacy::StandInControlsConfig { enabled: false },
+        standin_controls: slat_core::StandInControlsConfig { enabled: false },
         ..LayoutConfig::default()
     };
     let (mut host, world, standins, _diagnostics) = host_with_control_standin(config);

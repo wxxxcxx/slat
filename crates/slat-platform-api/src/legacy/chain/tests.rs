@@ -1,9 +1,8 @@
-use super::{
-    DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
-};
-use crate::legacy::{
-    LayoutConfig, LayoutPadding, LogicalWindowId, Rect, SpaceId, WindowTileState,
-    evaluate_window_state,
+use crate::legacy::layout::{evaluate_layout_effect, evaluate_placement_with_limits};
+use crate::legacy::{LayoutEffect, LogicalWindowId, Rect, SpaceId};
+use slat_core::{
+    DEFAULT_SLOT_RATIO, LayoutConfig, LayoutPadding, PlacementOutcome, SlotProfile, WindowChain,
+    WindowChainEntry, spine_leaf_id, spine_tree,
 };
 
 fn config() -> LayoutConfig {
@@ -92,14 +91,14 @@ fn three_windows_alternate_horizontal_then_vertical() {
     let root = tree.root().unwrap();
     assert_eq!(
         root.orientation(),
-        Some(crate::legacy::SplitOrientation::Horizontal)
+        Some(slat_core::SplitOrientation::Horizontal)
     );
     assert!((root.ratios()[0] - 1.5).abs() < 1e-12);
     assert_eq!(root.ratios()[1], 1.0);
     let second = root.children()[1].clone();
     assert_eq!(
         second.orientation(),
-        Some(crate::legacy::SplitOrientation::Vertical)
+        Some(slat_core::SplitOrientation::Vertical)
     );
     assert!((second.ratios()[0] - (0.7 / 0.3)).abs() < 1e-12);
     assert_eq!(second.ratios()[1], 1.0);
@@ -154,18 +153,18 @@ fn the_default_three_slot_chain_only_tiles_helpers_between_200_and_550_pt() {
         max_height_known: true,
     };
     assert_eq!(
-        evaluate_window_state(helper(200.0), third, bounds, &layout_config),
-        WindowTileState::Normal { frame: third }
+        evaluate_placement_with_limits(helper(200.0), None, third),
+        PlacementOutcome::Normal { frame: third }
     );
     assert!(matches!(
-        evaluate_window_state(helper(550.0), third, bounds, &layout_config),
-        WindowTileState::SnapshotProxy { .. }
+        evaluate_layout_effect(helper(550.0), None, third, bounds, &layout_config).0,
+        LayoutEffect::SnapshotProxy { .. }
     ));
     // The first Slot alone exceeds the helper's default maximum, so the
     // fixture has to remove it rather than rely on the focused Slot.
     assert!(matches!(
-        evaluate_window_state(helper(200.0), first, bounds, &layout_config),
-        WindowTileState::Centered { .. }
+        evaluate_placement_with_limits(helper(200.0), None, first),
+        PlacementOutcome::Centered { .. }
     ));
     let relaxed = crate::legacy::WindowLimits {
         max_width: Some(10_000.0),
@@ -173,16 +172,16 @@ fn the_default_three_slot_chain_only_tiles_helpers_between_200_and_550_pt() {
         ..helper(200.0)
     };
     assert_eq!(
-        evaluate_window_state(relaxed, first, bounds, &layout_config),
-        WindowTileState::Normal { frame: first }
+        evaluate_placement_with_limits(relaxed, None, first),
+        PlacementOutcome::Normal { frame: first }
     );
     assert_eq!(
-        evaluate_window_state(relaxed, second, bounds, &layout_config),
-        WindowTileState::Normal { frame: second }
+        evaluate_placement_with_limits(relaxed, None, second),
+        PlacementOutcome::Normal { frame: second }
     );
     assert_eq!(
-        evaluate_window_state(relaxed, third, bounds, &layout_config),
-        WindowTileState::Normal { frame: third }
+        evaluate_placement_with_limits(relaxed, None, third),
+        PlacementOutcome::Normal { frame: third }
     );
 }
 
@@ -193,10 +192,10 @@ fn five_windows_follow_the_slot_profile_and_depth_directions() {
     let root = tree.root().unwrap();
     let mut node = root;
     for (depth, orientation) in [
-        crate::legacy::SplitOrientation::Horizontal,
-        crate::legacy::SplitOrientation::Vertical,
-        crate::legacy::SplitOrientation::Horizontal,
-        crate::legacy::SplitOrientation::Vertical,
+        slat_core::SplitOrientation::Horizontal,
+        slat_core::SplitOrientation::Vertical,
+        slat_core::SplitOrientation::Horizontal,
+        slat_core::SplitOrientation::Vertical,
     ]
     .into_iter()
     .enumerate()

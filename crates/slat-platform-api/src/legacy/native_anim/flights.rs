@@ -5,8 +5,8 @@ use crate::legacy::layout_presentation::{
     PresentationBegin, PresentationDecision, SpaceVisibility, StandInFlight, animation_route,
 };
 use crate::legacy::presentation::FrameAnimationSpec;
-use crate::legacy::restore::frame_is_visible;
 use crate::legacy::{LogicalWindowId, Rect, TransitionInterruption, WindowLimits};
+use slat_core::frame_is_visible;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 

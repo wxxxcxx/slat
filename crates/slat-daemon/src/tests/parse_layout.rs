@@ -51,11 +51,9 @@ fn swap_parameters_require_one_unambiguous_form() {
 
 #[test]
 fn directional_hotkey_router_request_reaches_the_directional_parser() {
-    let binding = slat_platform_api::legacy::KeyBinding {
-        chord: slat_platform_api::legacy::KeyChord::parse("alt+shift+h").unwrap(),
-        command: slat_platform_api::legacy::HotkeyCommand::Swap(
-            slat_platform_api::legacy::FocusDirection::Left,
-        ),
+    let binding = slat_core::KeyBinding {
+        chord: slat_core::KeyChord::parse("alt+shift+h").unwrap(),
+        command: slat_core::HotkeyCommand::Swap(slat_platform_api::legacy::FocusDirection::Left),
     };
     let request = crate::hotkey_router::request_for_binding(binding, "hotkey");
     assert_eq!(request.typed_method(), Some(RPCMethod::Layout));

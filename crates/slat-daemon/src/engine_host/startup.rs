@@ -1,8 +1,10 @@
 use super::registry_ports;
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
+use slat_core::RescueOutcome;
+use slat_platform_api::legacy::KnownSpacesExt;
 use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LogicalWindowId, ReadError,
-    RescueOutcome, RestoreService, WindowFilterOptions, WindowWriting,
+    RestoreService, WindowFilterOptions, WindowWriting,
 };
 use std::collections::BTreeMap;
 
@@ -87,10 +89,7 @@ where
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let writer = super::writers::direct_registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
-            .with_policy(
-                slat_platform_api::legacy::RESTORE_ATTEMPTS,
-                restore_settle_delay(),
-            )
+            .with_policy(slat_core::RESTORE_ATTEMPTS, restore_settle_delay())
             .try_orphan_rescue(|window_id| self.spaces.parks_real_window(window_id))
     }
 
@@ -128,10 +127,7 @@ where
         let reader = registry_ports::RegistryReader::new(&self.desktop, &self.identity);
         let writer = super::writers::direct_registry_writer(&self.writer, &self.identity);
         RestoreService::new(&reader, &reader, &writer, &self.desktop_diagnostics)
-            .with_policy(
-                slat_platform_api::legacy::RESTORE_ATTEMPTS,
-                restore_settle_delay(),
-            )
+            .with_policy(slat_core::RESTORE_ATTEMPTS, restore_settle_delay())
             .graceful_restore(&managed, &parked)
     }
 }
@@ -155,7 +151,7 @@ where
             desktop: self.desktop.clone(),
             writer: self.writer.clone(),
             diagnostics: self.desktop_diagnostics.clone(),
-            attempts: slat_platform_api::legacy::RESTORE_ATTEMPTS,
+            attempts: slat_core::RESTORE_ATTEMPTS,
             settle: restore_settle_delay(),
             identity: None,
         }));

@@ -18,9 +18,9 @@ pub use split_divider::{
 };
 
 use crate::legacy::{
-    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitOrientation,
+    InteractionPresentationSpec, NodeId, Point, Rect, SlotDragHandlePlacement, SpaceId,
 };
+use slat_core::{ContainerNode, ContainerTree, SplitOrientation};
 use std::collections::BTreeSet;
 
 pub trait InteractionPresenting {

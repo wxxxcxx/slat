@@ -1,6 +1,7 @@
-use super::super::{RESTORE_SIZE, RestoreService, centered, frame_is_visible};
+use super::super::RestoreService;
 use super::support::{OFFSCREEN, VISIBLE, fake, managed_and_parked};
 use crate::legacy::{DisplayId, DisplayInfo, LogicalWindowId, Rect, SpaceId, SpaceInfo, SpaceType};
+use slat_core::{RESTORE_SIZE, centered, frame_is_visible};
 use std::time::Duration;
 
 #[test]

@@ -1,7 +1,8 @@
 use super::pointer::pump_main_loop;
 use crate::restore_probes::{send_probe_rpc, wait_for_child_exit};
 use crate::*;
-use slat_platform_api::legacy::{DEFAULT_SLOT_RATIO, SpaceId, WindowId};
+use slat_core::DEFAULT_SLOT_RATIO;
+use slat_platform_api::legacy::{SpaceId, WindowId};
 
 pub(crate) fn stop_probe_daemon(socket: &Path, child: &mut std::process::Child) {
     let _ = send_probe_rpc(

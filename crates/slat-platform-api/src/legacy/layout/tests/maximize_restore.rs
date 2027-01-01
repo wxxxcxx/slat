@@ -3,13 +3,13 @@
 
 use super::support::{Fixture, fixture};
 use crate::legacy::layout::{
-    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
-    apply_maximize_layout, maximize_target_rect,
+    LayoutEffect, LayoutMemory, LayoutMemoryExt, LayoutWindowReason, LayoutWindowStatus,
+    MaximizeExitPlacement, apply_maximize_layout, maximize_target_rect,
 };
 use crate::legacy::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
 
-fn maximize_rect(screen: Rect, config: &crate::legacy::LayoutConfig) -> Rect {
+fn maximize_rect(screen: Rect, config: &slat_core::LayoutConfig) -> Rect {
     maximize_target_rect(screen, config.space_padding, config.container_padding)
 }
 
@@ -24,16 +24,16 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let proxy_rect = Rect::new(500.0, 400.0, 640.0, 480.0);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     set_live_frame(&fixture, id, offscreen_rect);
     let mut memory = LayoutMemory::default();
@@ -113,8 +113,8 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
         "the placement replaces the proxy in the record"
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(expected))
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(expected))
     );
 }
 
@@ -124,10 +124,10 @@ fn maximize_entry_unparks_a_target_an_earlier_layout_parked() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::ParkedRealWindow { offscreen_rect });
@@ -179,10 +179,10 @@ fn maximize_entry_restores_a_recorded_proxy_target_and_stops_rewriting_it() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     // The record alone holds the cover fact here: Layout Memory already lost
     // the proxy, which is exactly what a second Maximize pass sees.
@@ -253,16 +253,16 @@ fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     fixture.state.borrow_mut().rejected_window = Some(id);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(
@@ -302,8 +302,8 @@ fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
     );
     assert_eq!(report.standin_cover_flights.len(), 1);
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(maximize_rect(
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(maximize_rect(
             screen,
             &fixture.tree.config
         ))),
@@ -321,16 +321,16 @@ fn maximize_entry_enlarges_the_cover_and_keeps_the_real_write_instant() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let proxy_rect = Rect::new(200.0, 200.0, 640.0, 480.0);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     set_live_frame(&fixture, id, offscreen_rect);
     let mut memory = LayoutMemory::default();
@@ -407,17 +407,17 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         WindowLimits::unconstrained(),
     );
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let proxy_rect = Rect::new(200.0, 200.0, 640.0, 480.0);
     let neighbour_rect = Rect::new(500.0, 100.0, 480.0, 300.0);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         crate::legacy::Size::new(640.0, 480.0),
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     {
         let mut state = fixture.state.borrow_mut();
@@ -468,7 +468,7 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         neighbour_result
             .transition
             .from
-            .is_none_or(|from| crate::legacy::frame_is_visible(from, &[screen]),),
+            .is_none_or(|from| slat_core::frame_is_visible(from, &[screen]),),
         "the park only moved the window off screen"
     );
     let events = fixture.state.borrow().events.clone();
@@ -526,17 +526,17 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         maximized.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(
@@ -552,9 +552,7 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
 
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
         window_id: id,
-        state: crate::legacy::WindowTileState::Normal {
-            frame: target_return,
-        },
+        state: crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
     }];
     let config = fixture.tree.config.clone();
     let report = crate::legacy::layout::apply_maximize_exit_placements(
@@ -593,8 +591,8 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
         "the real window never animates its own restore: the cover flies"
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(target_return)),
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(target_return)),
         "the placement is recorded for the endpoint landing"
     );
     assert!(!memory.parks_real_window(id));
@@ -607,10 +605,10 @@ fn exit_capture_fixture(id: LogicalWindowId) -> (Fixture, Rect) {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     fixture
@@ -623,7 +621,7 @@ fn exit_capture_fixture(id: LogicalWindowId) -> (Fixture, Rect) {
 fn exit_placements_report(
     fixture: &mut Fixture,
     memory: &mut LayoutMemory,
-    state: crate::legacy::WindowTileState,
+    state: crate::legacy::LayoutEffect,
 ) -> crate::legacy::layout::LayoutPassReport {
     let id = crate::legacy::LogicalWindowId(5_400_743);
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
@@ -650,10 +648,10 @@ fn exit_placements_report(
 fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
     let id = LogicalWindowId(5_400_743);
     let (mut fixture, maximized) = exit_capture_fixture(id);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         maximized.size,
         fixture.screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(
@@ -669,9 +667,7 @@ fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
     let report = exit_placements_report(
         &mut fixture,
         &mut memory,
-        crate::legacy::WindowTileState::Normal {
-            frame: target_return,
-        },
+        crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
     );
 
     assert_eq!(
@@ -703,17 +699,17 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
     let id = LogicalWindowId(5_400_743);
     let (mut fixture, maximized) = exit_capture_fixture(id);
     let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         proxy_rect.size,
         fixture.screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
     let report = exit_placements_report(
         &mut fixture,
         &mut memory,
-        crate::legacy::WindowTileState::SnapshotProxy {
+        crate::legacy::LayoutEffect::SnapshotProxy {
             proxy_rect,
             offscreen_rect,
             target_aspect_ratio: 4.0 / 3.0,
@@ -761,10 +757,10 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     let target_return = Rect::new(100.0, 100.0, 640.0, 480.0);
@@ -774,9 +770,7 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
 
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
         window_id: id,
-        state: crate::legacy::WindowTileState::Normal {
-            frame: target_return,
-        },
+        state: crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
     }];
     let config = fixture.tree.config.clone();
     let report = crate::legacy::layout::apply_maximize_exit_placements(
@@ -830,17 +824,17 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     fixture.screen = screen;
-    fixture.tree = crate::legacy::ContainerTree::new(crate::legacy::LayoutConfig {
+    fixture.tree = slat_core::ContainerTree::new(slat_core::LayoutConfig {
         layout_transition_animation: true,
         layout_transition_duration_ms: 300,
-        ..crate::legacy::LayoutConfig::default()
+        ..slat_core::LayoutConfig::default()
     });
     let maximized = maximize_rect(screen, &fixture.tree.config);
     let proxy_rect = Rect::new(100.0, 100.0, 640.0, 480.0);
-    let offscreen_rect = crate::legacy::layout::calculate_offscreen_rect(
+    let offscreen_rect = slat_core::calculate_offscreen_rect(
         proxy_rect.size,
         screen,
-        crate::legacy::OffscreenCorner::BottomRight,
+        slat_core::OffscreenCorner::BottomRight,
     );
     let mut memory = LayoutMemory::default();
     memory.record_applied(id, LayoutEffect::PlaceRealWindow(maximized));
@@ -848,7 +842,7 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
 
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
         window_id: id,
-        state: crate::legacy::WindowTileState::SnapshotProxy {
+        state: crate::legacy::LayoutEffect::SnapshotProxy {
             proxy_rect,
             offscreen_rect,
             target_aspect_ratio: 4.0 / 3.0,
@@ -920,7 +914,7 @@ fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
     memory.record_applied(
         neighbour,
         LayoutEffect::ParkedRealWindow {
-            offscreen_rect: crate::legacy::layout::calculate_offscreen_rect(
+            offscreen_rect: slat_core::calculate_offscreen_rect(
                 crate::legacy::Size::new(640.0, 480.0),
                 screen,
                 config.offscreen_corner,
@@ -932,15 +926,11 @@ fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
     let placements = [
         MaximizeExitPlacement {
             window_id: target,
-            state: crate::legacy::WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
         },
         MaximizeExitPlacement {
             window_id: neighbour,
-            state: crate::legacy::WindowTileState::Normal {
-                frame: neighbour_return,
-            },
+            state: crate::legacy::LayoutEffect::PlaceRealWindow(neighbour_return),
         },
     ];
     crate::legacy::layout::apply_maximize_exit_placements(
@@ -968,15 +958,11 @@ fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
     );
     assert_eq!(
         legs[0].frame,
-        crate::legacy::layout::calculate_offscreen_rect(
-            neighbour_return.size,
-            screen,
-            config.offscreen_corner,
-        ),
+        slat_core::calculate_offscreen_rect(neighbour_return.size, screen, config.offscreen_corner,),
         "the park anchors at the landing size"
     );
     assert!(
-        !crate::legacy::frame_is_visible(legs[0].frame, &[screen]),
+        !slat_core::frame_is_visible(legs[0].frame, &[screen]),
         "the park rect is off screen, so the resize it precedes is invisible"
     );
     assert_eq!(legs[1].frame, neighbour_return);

@@ -325,21 +325,23 @@ fn foreground_slot_drag_yields_the_background_tick() {
         .slot_profile_for_space(space)
         .expect("slot profile")
         .clone();
-    let placement = slat_platform_api::legacy::SlotDragState::handle_placement(
+    let presentation = slat_platform_api::legacy::InteractionPresentationSpec::default();
+    let placement = SlotDragState::handle_placement(
         space,
         &tree,
         host.focus_owner(),
         display.visible_frame,
-        slat_platform_api::legacy::InteractionPresentationSpec::default(),
+        presentation,
     )
     .expect("a focused tiled Slot exposes a drag handle");
     let point = Point::new(
         placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
     );
-    let drag = slat_platform_api::legacy::SlotDragState::begin(
+    let (hit_width, hit_height) = presentation.slot_drag_handle.hit_size;
+    let drag = SlotDragState::begin(
         point,
-        slat_platform_api::legacy::SlotDragContext {
+        slat_core::SlotDragContext {
             space_id: space,
             tree: &tree,
             memory: &memory,
@@ -347,7 +349,7 @@ fn foreground_slot_drag_yields_the_background_tick() {
             hovered_source: None,
             profile: &profile,
             screen_bounds: display.visible_frame,
-            presentation: slat_platform_api::legacy::InteractionPresentationSpec::default(),
+            handle_hit_size: slat_core::Size::new(hit_width, hit_height),
             windows_front_to_back: &[],
         },
     )

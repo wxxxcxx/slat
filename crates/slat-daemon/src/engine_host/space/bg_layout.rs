@@ -15,6 +15,7 @@ use super::bg_settle::format_rect;
 use super::*;
 use crate::engine_host::registry_ports::RegistryReader;
 use crate::standin_host::BackgroundPresentationGate;
+use slat_platform_api::legacy::LayoutMemoryExt;
 use slat_platform_api::legacy::{
     LogicalWindowId, OffSpaceWindowFacts, PassFacts, PassOrigin, SpaceId, WindowId, WindowWriting,
     apply_settled_layout_with_transitions,

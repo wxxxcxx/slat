@@ -1,6 +1,6 @@
 use super::super::{ConfigFormat, load_document};
 use super::support::parse;
-use slat_platform_api::legacy::LayoutConfig;
+use slat_core::LayoutConfig;
 
 /// Every level of the document tolerates an unknown key: the document still
 /// loads and the key is reported as a warning with its path and source file.
@@ -113,10 +113,7 @@ fn toast_defaults_and_parses_its_three_fields() {
     let default = LayoutConfig::default();
     assert!(default.toast.enabled);
     assert_eq!(default.toast.duration_ms, 800);
-    assert_eq!(
-        default.toast.position,
-        slat_platform_api::legacy::ToastPosition::Center
-    );
+    assert_eq!(default.toast.position, slat_core::ToastPosition::Center);
     assert!(default.toast.shadow, "the plate shadow is on by default");
     assert_eq!(
         default.toast.stroke.width, 0.0,
@@ -129,52 +126,28 @@ fn toast_defaults_and_parses_its_three_fields() {
         .toast;
     assert!(!explicit.enabled);
     assert_eq!(explicit.duration_ms, 0);
-    assert_eq!(
-        explicit.position,
-        slat_platform_api::legacy::ToastPosition::TopCenter
-    );
+    assert_eq!(explicit.position, slat_core::ToastPosition::TopCenter);
     assert_eq!(
         parse("toast = { enabled = false, durationMs = 0 }")
             .unwrap()
             .toast
             .position,
-        slat_platform_api::legacy::ToastPosition::Center,
+        slat_core::ToastPosition::Center,
         "omitting position uses the built-in Center default"
     );
 
     let partial = parse("toast = { durationMs = 1200 }").unwrap().toast;
     assert!(partial.enabled);
-    assert_eq!(
-        partial.position,
-        slat_platform_api::legacy::ToastPosition::Center
-    );
+    assert_eq!(partial.position, slat_core::ToastPosition::Center);
 
     for (raw, expected) in [
-        (
-            "top-left",
-            slat_platform_api::legacy::ToastPosition::TopLeft,
-        ),
-        (
-            "top-center",
-            slat_platform_api::legacy::ToastPosition::TopCenter,
-        ),
-        (
-            "top-right",
-            slat_platform_api::legacy::ToastPosition::TopRight,
-        ),
-        ("center", slat_platform_api::legacy::ToastPosition::Center),
-        (
-            "bottom-left",
-            slat_platform_api::legacy::ToastPosition::BottomLeft,
-        ),
-        (
-            "bottom-center",
-            slat_platform_api::legacy::ToastPosition::BottomCenter,
-        ),
-        (
-            "bottom-right",
-            slat_platform_api::legacy::ToastPosition::BottomRight,
-        ),
+        ("top-left", slat_core::ToastPosition::TopLeft),
+        ("top-center", slat_core::ToastPosition::TopCenter),
+        ("top-right", slat_core::ToastPosition::TopRight),
+        ("center", slat_core::ToastPosition::Center),
+        ("bottom-left", slat_core::ToastPosition::BottomLeft),
+        ("bottom-center", slat_core::ToastPosition::BottomCenter),
+        ("bottom-right", slat_core::ToastPosition::BottomRight),
     ] {
         let parsed = parse(&format!("toast = {{ position = \"{raw}\" }}"))
             .unwrap()
@@ -189,9 +162,7 @@ fn toast_defaults_and_parses_its_three_fields() {
     assert_eq!(styled.stroke.width, 2.0);
     assert_eq!(
         styled.stroke.color,
-        slat_platform_api::legacy::BackdropColor::Semantic(
-            slat_platform_api::legacy::PresentationColor::Accent
-        )
+        slat_core::BackdropColor::Semantic(slat_core::PresentationColor::Accent)
     );
 
     let width_only = parse("toast = { stroke = { width = 1.5 } }").unwrap().toast;

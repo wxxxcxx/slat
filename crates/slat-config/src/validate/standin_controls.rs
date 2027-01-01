@@ -3,7 +3,7 @@
 use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ConfigValue, field_path};
-use slat_platform_api::legacy::StandInControlsConfig;
+use slat_core::StandInControlsConfig;
 
 impl Validator<'_> {
     pub(super) fn standin_controls(

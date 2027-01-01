@@ -1,13 +1,12 @@
 use super::core::{RestoreCore, SpaceScope};
 use super::diagnostics::report_window_error;
-use super::geometry::{centered, is_offscreen};
 use super::standalone::StandaloneRescue;
-use super::types::{RESCUE_SIZE, RescueOutcome};
 use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
     LogicalWindowId, ReadError, WindowFilterOptions, WindowReading, WindowWriting,
     ids::legacy_surface_to_logical,
 };
+use slat_core::{RESCUE_SIZE, RescueOutcome, centered, is_offscreen};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 

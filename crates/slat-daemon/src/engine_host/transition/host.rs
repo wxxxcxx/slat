@@ -1,5 +1,6 @@
 use super::*;
 use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
+use slat_platform_api::legacy::KnownSpacesExt;
 use std::time::Instant;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>

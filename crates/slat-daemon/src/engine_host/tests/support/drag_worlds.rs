@@ -62,7 +62,7 @@ pub(crate) fn click_pointer_at(
     world.borrow_mut().pointer = point;
     world.borrow_mut().hit_test_order.clear();
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point,
     });
@@ -141,7 +141,7 @@ pub(crate) fn native_press_mouse_down(
     point: Point,
 ) {
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
         point,
     });

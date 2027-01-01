@@ -16,7 +16,7 @@ const LAYOUT_USAGE: &str = "Usage:
 pub(crate) fn parse_profile_ratio(raw: &str) -> Option<f64> {
     raw.parse::<f64>()
         .ok()
-        .filter(|ratio| slat_platform_api::legacy::SlotProfile::is_valid_ratio(*ratio))
+        .filter(|ratio| slat_core::SlotProfile::is_valid_ratio(*ratio))
 }
 
 pub(crate) fn layout(command: LayoutCommand) -> i32 {

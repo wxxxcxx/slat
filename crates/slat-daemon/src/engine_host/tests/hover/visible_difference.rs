@@ -201,7 +201,7 @@ fn moving_from_the_slot_content_onto_the_bar_keeps_the_handle_revealed_and_arms_
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: bar,
     });

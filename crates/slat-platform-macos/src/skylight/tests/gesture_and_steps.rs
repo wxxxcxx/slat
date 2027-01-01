@@ -136,7 +136,7 @@ fn gesture_delta_is_zero_for_the_current_space() {
 /// facts only (`./scripts/real-machine-regression run --suite core --json`).
 #[test]
 fn instant_swipe_keeps_the_original_flat_triplet_and_zero_stretch_matches_it() {
-    use slat_platform_api::legacy::SpaceSwitchAnimation;
+    use slat_core::SpaceSwitchAnimation;
     let forward = dock_swipe_steps(2, SpaceSwitchAnimation::Instant, 250);
     assert_eq!(forward.len(), 6);
     assert_eq!(
@@ -174,7 +174,7 @@ fn instant_swipe_keeps_the_original_flat_triplet_and_zero_stretch_matches_it() {
 /// direction flips with the sign of delta (natural scrolling on).
 #[test]
 fn stretch_swipe_steps_follow_the_measured_duration_and_direction() {
-    use slat_platform_api::legacy::SpaceSwitchAnimation;
+    use slat_core::SpaceSwitchAnimation;
     for (duration_ms, expected_steps) in [(0, 0), (120, 8), (250, 16), (400, 25)] {
         assert_eq!(stretch_step_count(duration_ms), expected_steps);
         for (delta, direction) in [(2, -1.0), (-1, 1.0)] {
@@ -280,7 +280,7 @@ fn stretch_paces_one_group_per_space_inside_a_single_duration_window() {
 /// groups and the single shared pacing window are delivery conventions.
 #[test]
 fn stretch_delta_two_sends_two_full_groups_with_a_thirty_millisecond_gap() {
-    use slat_platform_api::legacy::SpaceSwitchAnimation;
+    use slat_core::SpaceSwitchAnimation;
     let steps = dock_swipe_steps(2, SpaceSwitchAnimation::Stretch, 250);
     assert_eq!(
         steps.len(),
@@ -409,7 +409,7 @@ fn animated_transport_uses_control_fn_arrows() {
 /// default system chord, event curves for stretch and instant.
 #[test]
 fn each_transition_mode_selects_its_own_transport() {
-    use slat_platform_api::legacy::SpaceSwitchAnimation;
+    use slat_core::SpaceSwitchAnimation;
     for (delta, keycode) in [
         (1, RIGHT_ARROW_KEYCODE),
         (-1, LEFT_ARROW_KEYCODE),

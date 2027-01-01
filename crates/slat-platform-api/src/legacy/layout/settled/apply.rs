@@ -7,7 +7,7 @@
 use super::super::apply::{
     Commit, CommitPolicy, Landing, LandingEntry, MismatchRetry, SkipKind, land,
 };
-use super::super::reconcile::LayoutMemory;
+use super::super::reconcile::{LayoutMemory, LayoutMemoryExt};
 use super::super::report::{LayoutPassReport, LayoutWindowReason};
 use super::super::transitions::route_input_limits;
 use super::preview::{

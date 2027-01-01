@@ -9,8 +9,9 @@ use objc2_core_graphics::{
     CGContext, CGImage, CGImageAlphaInfo, CGInterpolationQuality,
 };
 use objc2_image_io::CGImageSource;
+use slat_core::PresentationColor;
 use slat_core::{Rect, Size};
-use slat_platform_api::legacy::{PresentationColor, StandInControl};
+use slat_platform_api::legacy::StandInControl;
 
 /// The band's crop of the stretched snapshot. The stand-in stretches the
 /// screenshot across its bounds, so the band's top-left rect maps linearly
@@ -186,9 +187,7 @@ pub(super) fn ramp_image(
     }
     let color = spec.band_veil_color;
     let (red, green, blue) = match color {
-        slat_platform_api::legacy::PresentationColor::Rgba(red, green, blue, _) => {
-            (red, green, blue)
-        }
+        slat_core::PresentationColor::Rgba(red, green, blue, _) => (red, green, blue),
         _ => (28, 28, 30),
     };
     for y in 0..height {

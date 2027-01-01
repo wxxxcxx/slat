@@ -1,7 +1,7 @@
 use super::document::Validator;
 use crate::ConfigError;
 use crate::value::{ObjectEntry, field_path, index_path};
-use slat_platform_api::legacy::{HotkeyAction, HotkeyCommand, KeyBinding, KeyChord};
+use slat_core::{HotkeyAction, HotkeyCommand, KeyBinding, KeyChord};
 use std::collections::HashMap;
 
 const KEY_FIELDS: [&str; 8] = [

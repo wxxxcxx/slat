@@ -199,7 +199,7 @@ pub(crate) fn seed_stand_in_flight_at(
         panic!("a park-path seed always begins (window {window_id:?}): {decision:?}");
     };
     // The park leg of a real begin (ADR-0021: cover, park once, fly).
-    let park_at = slat_platform_api::legacy::calculate_offscreen_rect(from.size, display, corner);
+    let park_at = slat_core::calculate_offscreen_rect(from.size, display, corner);
     writer
         .write(window_id, WriteIntent::park(park_at))
         .expect("the seed's park write is accepted");

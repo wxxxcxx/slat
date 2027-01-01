@@ -181,8 +181,8 @@ pub(crate) fn run_space_request(request: SpaceRequest) -> ! {
             let outcome = desktop.switch_space(
                 space,
                 &display_id,
-                slat_platform_api::legacy::SpaceSwitchAnimation::System,
-                slat_platform_api::legacy::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+                slat_core::SpaceSwitchAnimation::System,
+                slat_core::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
                 None,
             );
             let (after_displays, after_active, after_error) = match read_space_state(&desktop) {

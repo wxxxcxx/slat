@@ -11,10 +11,7 @@ fn move_and_resize_use_the_focused_float_and_report_geometry_outcomes() {
         .expect("a focused float accepts a move");
     assert_eq!(moved, GeometryOutcome::Applied);
     let after_move = world.borrow().frames[&id];
-    assert_eq!(
-        after_move.origin.x,
-        before.origin.x + slat_platform_api::legacy::MOVE_STEP
-    );
+    assert_eq!(after_move.origin.x, before.origin.x + slat_core::MOVE_STEP);
     assert_eq!(after_move.origin.y, before.origin.y);
 
     let resized = host
@@ -24,7 +21,7 @@ fn move_and_resize_use_the_focused_float_and_report_geometry_outcomes() {
     let after_resize = world.borrow().frames[&id];
     assert_eq!(
         after_resize.size.height,
-        after_move.size.height + slat_platform_api::legacy::RESIZE_STEP
+        after_move.size.height + slat_core::RESIZE_STEP
     );
 }
 

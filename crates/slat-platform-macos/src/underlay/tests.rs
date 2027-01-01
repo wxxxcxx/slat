@@ -2,10 +2,10 @@ use super::plan::{UnderlayPlan, panel_frame, panel_layer_rect, union};
 use crate::presentation_specs::{
     BACKDROP_MAXIMIZED_GLOW_RADIUS, BackdropPresentationSpec, BackdropStateStyle,
 };
+use slat_core::{BackdropColor, LayoutPadding, PresentationColor};
 use slat_platform_api::legacy::{
-    BACKDROP_MAXIMIZED_BORDER_WIDTH, BackdropColor, BackdropState, BackdropSurface,
-    BackdropSurfaceKey, LayoutPadding, LogicalWindowId, PresentationColor, Rect,
-    maximize_target_rect, maximized_border_rect,
+    BACKDROP_MAXIMIZED_BORDER_WIDTH, BackdropState, BackdropSurface, BackdropSurfaceKey,
+    LogicalWindowId, Rect, maximize_target_rect, maximized_border_rect,
 };
 
 fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {

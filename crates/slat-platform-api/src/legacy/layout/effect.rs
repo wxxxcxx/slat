@@ -1,5 +1,4 @@
 use super::FrameTransition;
-use super::containment::WindowTileState;
 use super::reconcile::report_error;
 use super::report::LayoutPassReport;
 use crate::legacy::{
@@ -23,45 +22,6 @@ pub enum LayoutEffect {
 }
 
 impl LayoutEffect {
-    pub(super) fn to_state(self) -> WindowTileState {
-        match self {
-            Self::PlaceRealWindow(frame) => WindowTileState::Normal { frame },
-            Self::SnapshotProxy {
-                proxy_rect,
-                offscreen_rect,
-                target_aspect_ratio,
-                best_capture_size,
-            } => WindowTileState::SnapshotProxy {
-                proxy_rect,
-                offscreen_rect,
-                target_aspect_ratio,
-                best_capture_size,
-            },
-            Self::ParkedRealWindow { offscreen_rect } => WindowTileState::Normal {
-                frame: offscreen_rect,
-            },
-        }
-    }
-
-    pub(super) fn from_state(state: &WindowTileState) -> Self {
-        match state {
-            WindowTileState::Normal { frame } | WindowTileState::Centered { frame, .. } => {
-                Self::PlaceRealWindow(*frame)
-            }
-            WindowTileState::SnapshotProxy {
-                proxy_rect,
-                offscreen_rect,
-                target_aspect_ratio,
-                best_capture_size,
-            } => Self::SnapshotProxy {
-                proxy_rect: *proxy_rect,
-                offscreen_rect: *offscreen_rect,
-                target_aspect_ratio: *target_aspect_ratio,
-                best_capture_size: *best_capture_size,
-            },
-        }
-    }
-
     pub const fn frame(self) -> Rect {
         match self {
             Self::PlaceRealWindow(frame) => frame,
@@ -120,6 +80,40 @@ impl LayoutEffect {
     }
 }
 
+impl slat_core::LayoutRecord for LayoutEffect {
+    fn frame(self) -> Rect {
+        LayoutEffect::frame(self)
+    }
+
+    fn visible_rect(self) -> Option<Rect> {
+        self.flight_target()
+    }
+
+    fn hides_real_window(self) -> bool {
+        self.parks_real_window()
+    }
+
+    fn reanchor_offscreen(self, frame: Rect) -> Option<Self> {
+        match self {
+            Self::ParkedRealWindow { .. } => Some(Self::ParkedRealWindow {
+                offscreen_rect: frame,
+            }),
+            Self::SnapshotProxy {
+                proxy_rect,
+                target_aspect_ratio,
+                best_capture_size,
+                ..
+            } => Some(Self::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect: frame,
+                target_aspect_ratio,
+                best_capture_size,
+            }),
+            Self::PlaceRealWindow(_) => None,
+        }
+    }
+}
+
 pub(super) fn prepare_effect(
     window_id: LogicalWindowId,
     effect: LayoutEffect,
@@ -160,12 +154,12 @@ pub(super) fn finish_effect(
 }
 
 /// Whether two frames disagree beyond their per-axis tolerances
-/// ([`crate::legacy::ORIGIN_TOLERANCE`], [`crate::legacy::SIZE_TOLERANCE`]).
+/// ([`slat_core::ORIGIN_TOLERANCE`], [`slat_core::SIZE_TOLERANCE`]).
 fn axes_off(from: Rect, to: Rect) -> (bool, bool) {
-    let origin_off = (from.origin.x - to.origin.x).abs() > crate::legacy::ORIGIN_TOLERANCE
-        || (from.origin.y - to.origin.y).abs() > crate::legacy::ORIGIN_TOLERANCE;
-    let size_off = (from.size.width - to.size.width).abs() > crate::legacy::SIZE_TOLERANCE
-        || (from.size.height - to.size.height).abs() > crate::legacy::SIZE_TOLERANCE;
+    let origin_off = (from.origin.x - to.origin.x).abs() > slat_core::ORIGIN_TOLERANCE
+        || (from.origin.y - to.origin.y).abs() > slat_core::ORIGIN_TOLERANCE;
+    let size_off = (from.size.width - to.size.width).abs() > slat_core::SIZE_TOLERANCE
+        || (from.size.height - to.size.height).abs() > slat_core::SIZE_TOLERANCE;
     (origin_off, size_off)
 }
 
@@ -346,11 +340,11 @@ pub(super) fn apply_effect(
 pub(super) fn unpark_arm(
     effect: LayoutEffect,
     screen_bounds: Rect,
-    corner: crate::legacy::OffscreenCorner,
+    corner: slat_core::OffscreenCorner,
 ) -> Option<Rect> {
-    effect.place_real_window().map(|frame| {
-        super::containment::calculate_offscreen_rect(frame.size, screen_bounds, corner)
-    })
+    effect
+        .place_real_window()
+        .map(|frame| slat_core::calculate_offscreen_rect(frame.size, screen_bounds, corner))
 }
 
 /// [`write_effect`] after the unpark arm: the park write, then the placement.

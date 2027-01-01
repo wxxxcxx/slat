@@ -1,12 +1,14 @@
 //! The handle belongs to the Slot under the pointer, not to the focused Slot
 //! (ADR-0043 §5, ticket 142).
 
-use super::super::{SlotDragState, hovered_tiled_window};
+use super::super::{SlotDragStateExt, hovered_tiled_window};
+use crate::legacy::layout::LayoutMemory;
 use crate::legacy::{
-    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
-    LayoutMemory, LogicalWindowId, NodeId, Point, ProcessId, Rect, SlotDragContext, SlotProfile,
-    SpaceId, SplitOrientation, Window, WindowLayer,
+    FocusOwner, InteractionPresentationSpec, LogicalWindowId, NodeId, Point, ProcessId, Rect,
+    SpaceId, Window, WindowLayer,
 };
+use slat_core::{ContainerNode, ContainerTree, SlotProfile, SplitOrientation};
+use slat_core::{LayoutConfig, Size, SlotDragContext, SlotDragState};
 
 fn tree() -> ContainerTree {
     let root = ContainerNode::split(
@@ -189,6 +191,8 @@ fn a_gesture_starts_from_the_hovered_slots_handle() {
         placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
     );
     let memory = LayoutMemory::default();
+    let presentation = InteractionPresentationSpec::default();
+    let (hit_width, hit_height) = presentation.slot_drag_handle.hit_size;
     let state = SlotDragState::begin(
         point,
         SlotDragContext {
@@ -199,7 +203,7 @@ fn a_gesture_starts_from_the_hovered_slots_handle() {
             hovered_source: Some(LogicalWindowId(3)),
             profile: &profile(),
             screen_bounds: bounds(),
-            presentation: InteractionPresentationSpec::default(),
+            handle_hit_size: Size::new(hit_width, hit_height),
             windows_front_to_back: &[],
         },
     )

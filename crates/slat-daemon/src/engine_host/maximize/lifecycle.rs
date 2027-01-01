@@ -178,7 +178,7 @@ where
     pub(in crate::engine_host) fn maximize_exit_placements(
         &self,
         space: slat_platform_api::legacy::SpaceId,
-        exit: &slat_platform_api::legacy::MaximizeExit,
+        exit: &slat_core::MaximizeExit<slat_platform_api::legacy::LayoutEffect>,
         display: &DisplayInfo,
     ) -> Vec<slat_platform_api::legacy::MaximizeExitPlacement> {
         let memory = self.spaces.layout_memory_for_space(space);
@@ -219,7 +219,7 @@ where
             .flatten()
             .is_some_and(|live| {
                 slat_platform_api::legacy::maximize_window_disposition(&live)
-                    == slat_platform_api::legacy::MaximizeWindowDisposition::LeaveVisible
+                    == slat_core::MaximizeWindowDisposition::LeaveVisible
             })
     }
 }

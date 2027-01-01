@@ -1,9 +1,8 @@
 //! `classify_settle_write_axes`: the axes a tween settle check rewrites
 //! (Item #145 ticket 3, ADR-0044 Amendment 6).
 
-use crate::legacy::{
-    ORIGIN_TOLERANCE, Rect, SIZE_TOLERANCE, WriteAxes, classify_settle_write_axes,
-};
+use crate::legacy::{Rect, WriteAxes, classify_settle_write_axes};
+use slat_core::{ORIGIN_TOLERANCE, SIZE_TOLERANCE};
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     Rect::new(x, y, w, h)

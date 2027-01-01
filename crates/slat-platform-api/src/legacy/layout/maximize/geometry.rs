@@ -4,9 +4,10 @@
 use super::super::reconcile::{LayoutMemory, report_error};
 use super::super::report::LayoutPassReport;
 use crate::legacy::{
-    DiagnosticsReporting, LayoutPadding, LogicalWindowId, Rect, Size, WindowLimits, WindowReading,
+    DiagnosticsReporting, LogicalWindowId, Rect, Size, WindowLimits, WindowReading,
     ids::legacy_logical_to_surface,
 };
+use slat_core::LayoutPadding;
 
 /// The frame a maximized window targets: exactly the single-window tiling
 /// rect of the Space — `visible_frame` inset by `space_padding` per side, then
@@ -106,10 +107,7 @@ pub fn constrained_maximize_target_rect(target_area: Rect, limits: WindowLimits)
     if width >= target_area.size.width && height >= target_area.size.height {
         return None;
     }
-    Some(crate::legacy::centered(
-        Size::new(width, height),
-        target_area,
-    ))
+    Some(slat_core::centered(Size::new(width, height), target_area))
 }
 
 /// Compute the push-out slide rect for a sibling window (tiled brother or

@@ -31,7 +31,7 @@
 //! rolls the edge back instead of retracting the already-drawn hint.
 
 use super::*;
-use slat_platform_api::legacy::WindowClass;
+use slat_core::WindowClass;
 use slat_platform_api::{ToastSpec, ToastText};
 
 /// The daemon's Space-Toast state: the last Space the engine presented.

@@ -1,8 +1,10 @@
 use super::support::{fixture, run};
 use crate::legacy::layout::{
-    CLAMPED_RETRY_LIMIT, LayoutMemory, MismatchProgress, WindowTileState, evaluate_window_state,
+    CLAMPED_RETRY_LIMIT, LayoutEffect, LayoutMemory, LayoutMemoryExt, MismatchProgress,
+    evaluate_layout_effect, evaluate_placement_with_limits,
 };
-use crate::legacy::{LayoutConfig, LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
+use crate::legacy::{LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
+use slat_core::{LayoutConfig, PlacementOutcome};
 
 #[test]
 fn manual_reconcile_rearms_a_clamped_window() {
@@ -105,9 +107,9 @@ fn a_clamped_window_stays_stopped_when_the_readback_only_jitters() {
         .get_mut(&id)
         .unwrap()
         .frame = Some(Rect::new(
-        target.origin.x + crate::legacy::layout::ORIGIN_TOLERANCE - 0.5,
+        target.origin.x + slat_core::ORIGIN_TOLERANCE - 0.5,
         target.origin.y,
-        930.0 + crate::legacy::layout::SIZE_TOLERANCE - 0.5,
+        930.0 + slat_core::SIZE_TOLERANCE - 0.5,
         target.size.height,
     ));
     let report = run(&mut fixture, &mut memory);
@@ -167,13 +169,15 @@ fn snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor() {
         ..WindowLimits::unconstrained()
     };
 
-    let snapshot = evaluate_window_state(
+    let snapshot = evaluate_layout_effect(
         limits,
+        None,
         Rect::new(100.0, 100.0, 300.0, 300.0),
         screen,
         &config,
-    );
-    let WindowTileState::SnapshotProxy {
+    )
+    .0;
+    let LayoutEffect::SnapshotProxy {
         proxy_rect,
         offscreen_rect,
         target_aspect_ratio,
@@ -189,10 +193,17 @@ fn snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor() {
 
     // A container below the old icon-only threshold still renders the same
     // snapshot proxy and keeps its capture target.
-    let small = evaluate_window_state(limits, Rect::new(50.0, 50.0, 150.0, 120.0), screen, &config);
+    let small = evaluate_layout_effect(
+        limits,
+        None,
+        Rect::new(50.0, 50.0, 150.0, 120.0),
+        screen,
+        &config,
+    )
+    .0;
     assert_eq!(
         small,
-        WindowTileState::SnapshotProxy {
+        LayoutEffect::SnapshotProxy {
             proxy_rect: Rect::new(50.0, 50.0, 150.0, 120.0),
             offscreen_rect: Rect::new(1919.0, 1079.0, 500.0, 400.0),
             target_aspect_ratio: 1.25,
@@ -232,20 +243,19 @@ fn memory_projects_a_snapshot_target_only_while_the_window_is_a_proxy() {
 
 #[test]
 fn a_container_within_eight_points_of_the_minimum_stays_centered() {
-    let state = evaluate_window_state(
+    let state = evaluate_placement_with_limits(
         WindowLimits {
             min_width: Some(360.0),
             min_height: Some(240.0),
             ..WindowLimits::unconstrained()
         },
+        None,
         Rect::new(100.0, 100.0, 352.5, 443.0),
-        Rect::new(0.0, 0.0, 1000.0, 800.0),
-        &LayoutConfig::default(),
     );
 
     assert_eq!(
         state,
-        WindowTileState::Centered {
+        PlacementOutcome::Centered {
             frame: Rect::new(96.25, 100.0, 360.0, 443.0),
             container_rect: Rect::new(100.0, 100.0, 352.5, 443.0),
         }
@@ -257,35 +267,19 @@ fn proxy_offscreen_anchor_obeys_each_configured_corner() {
     let size = crate::legacy::Size::new(400.0, 300.0);
     let screen = Rect::new(10.0, 20.0, 1000.0, 800.0);
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            crate::legacy::OffscreenCorner::BottomRight
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::BottomRight),
         Rect::new(1009.0, 819.0, 400.0, 300.0)
     );
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            crate::legacy::OffscreenCorner::BottomLeft
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::BottomLeft),
         Rect::new(-389.0, 819.0, 400.0, 300.0)
     );
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            crate::legacy::OffscreenCorner::Right
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::Right),
         Rect::new(1009.0, 270.0, 400.0, 300.0)
     );
     assert_eq!(
-        crate::legacy::layout::calculate_offscreen_rect(
-            size,
-            screen,
-            crate::legacy::OffscreenCorner::Left
-        ),
+        slat_core::calculate_offscreen_rect(size, screen, slat_core::OffscreenCorner::Left),
         Rect::new(-389.0, 270.0, 400.0, 300.0)
     );
 }
@@ -382,7 +376,7 @@ fn a_landed_proxy_restore_still_fades_the_resident_standin() {
     assert_eq!(fixture.standins.faded.borrow().as_slice(), &[(id, 500)]);
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert!(matches!(
-        memory.last_applied.get(&id),
+        memory.applied(id),
         Some(crate::legacy::layout::LayoutEffect::PlaceRealWindow(_))
     ));
 }

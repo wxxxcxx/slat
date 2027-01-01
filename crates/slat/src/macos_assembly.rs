@@ -1,12 +1,13 @@
 //! Composition root: assemble the macOS implementation package for the daemon.
 
+use slat_core::{BackdropConfig, KeyBinding};
 use slat_daemon::{
     MainDispatch, ObservationSources, PlatformAssembly, StandInHostInit, UiPresenters,
 };
 use slat_platform_api::HotkeyStartReport;
 use slat_platform_api::legacy::{
-    BackdropConfig, DiagnosticsReporting, InteractionPresentationSpec, KeyBinding,
-    PointerEventObserving, StageManagerObserving, StandInPresenter, WindowObserving,
+    DiagnosticsReporting, InteractionPresentationSpec, PointerEventObserving,
+    StageManagerObserving, StandInPresenter, WindowObserving,
 };
 use slat_platform_macos::{
     ExitSignalSources, GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop,

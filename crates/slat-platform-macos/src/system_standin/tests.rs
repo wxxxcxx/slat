@@ -376,7 +376,7 @@ fn standin_present_flushes_rendered_frame_atomically_and_hides_icon_in_transitio
     );
     assert_eq!(
         StandInPresentationSpec::default().fade_duration_ms,
-        slat_platform_api::legacy::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
+        slat_core::STANDIN_FADE_OUT_DURATION_DEFAULT_MS,
         "snapshot cross-fade defaults to the same duration as stand-in restore fade-out"
     );
     assert!(

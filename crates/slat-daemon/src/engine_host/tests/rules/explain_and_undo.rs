@@ -254,7 +254,7 @@ fn rules_undo_reports_partial_when_the_engine_commit_fails() {
             false,
             FocusOwner::None,
         ),
-        slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved
+        slat_core::ContainerSpaceMoveOutcome::Moved
     ));
     desktop.state().borrow_mut().move_applies_membership = true;
 

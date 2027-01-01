@@ -452,7 +452,7 @@ where
         target_space: SpaceId,
         container: ContainerId,
         target_display: &DisplayInfo,
-    ) -> Result<(), slat_platform_api::legacy::ContainerSpaceMoveRejection> {
+    ) -> Result<(), slat_core::ContainerSpaceMoveRejection> {
         self.spaces.ensure_space(target_space);
         let target_focus = self.spaces.focus_in_space(target_space, self.focus_event());
         match self.spaces.move_container_to_space(
@@ -463,10 +463,8 @@ where
             false,
             target_focus,
         ) {
-            slat_platform_api::legacy::ContainerSpaceMoveOutcome::Moved => Ok(()),
-            slat_platform_api::legacy::ContainerSpaceMoveOutcome::Rejected(rejection) => {
-                Err(rejection)
-            }
+            slat_core::ContainerSpaceMoveOutcome::Moved => Ok(()),
+            slat_core::ContainerSpaceMoveOutcome::Rejected(rejection) => Err(rejection),
         }
     }
 

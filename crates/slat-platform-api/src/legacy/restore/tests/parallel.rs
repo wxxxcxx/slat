@@ -1,6 +1,7 @@
-use super::super::{ParallelRestoreService, frame_is_visible};
+use super::super::ParallelRestoreService;
 use super::support::{OFFSCREEN, VISIBLE, failed_windows, fake, managed_and_parked};
 use crate::legacy::{LogicalWindowId, ProcessId};
+use slat_core::frame_is_visible;
 use std::time::{Duration, Instant};
 
 #[test]

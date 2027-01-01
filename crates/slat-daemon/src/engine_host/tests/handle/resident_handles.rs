@@ -18,7 +18,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     world.borrow_mut().pointer = Point::new(500.0, 400.0);
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: pointer,
     });
@@ -360,7 +360,7 @@ fn a_slot_drag_handle_press_survives_an_invalidated_window_inventory() {
     interaction.events.borrow_mut().clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -416,7 +416,7 @@ fn a_slot_drag_handle_press_reads_windowserver_bounds_without_waiting_for_ax() {
     interaction.events.borrow_mut().clear();
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });
@@ -471,7 +471,7 @@ fn a_stand_in_space_refusal_does_not_swallow_a_slot_drag_handle_press() {
     );
 
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: slat_platform_api::legacy::KeyModifiers::empty(),
+        modifiers: slat_core::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: handle_center,
     });

@@ -1,12 +1,11 @@
 use super::super::diagnostics::{report_window_error, report_window_failure};
-use super::super::geometry::centered;
 use super::super::parallel::RestoreDeadline;
-use super::super::types::{RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE};
 use super::inventory::{ScreenAreas, SpaceScope};
 use crate::legacy::{
     DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow, LogicalWindowId, WindowReading,
     WindowWriting,
 };
+use slat_core::{RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE, centered};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
