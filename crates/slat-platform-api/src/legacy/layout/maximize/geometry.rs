@@ -107,10 +107,7 @@ pub fn constrained_maximize_target_rect(target_area: Rect, limits: WindowLimits)
     if width >= target_area.size.width && height >= target_area.size.height {
         return None;
     }
-    Some(crate::legacy::centered(
-        Size::new(width, height),
-        target_area,
-    ))
+    Some(slat_core::centered(Size::new(width, height), target_area))
 }
 
 /// Compute the push-out slide rect for a sibling window (tiled brother or

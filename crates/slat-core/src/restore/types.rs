@@ -1,4 +1,4 @@
-use crate::legacy::{LogicalWindowId, ProcessId, Size};
+use crate::{LogicalWindowId, ProcessId, Size};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 

@@ -118,9 +118,8 @@ where
                 Ok(spaces) => spaces.unwrap_or_else(|| vec![space]),
                 Err(_) => vec![space],
             };
-            let Some(target) = slat_platform_api::legacy::reanchored_park_frame(
-                parked, &displays, &spaces, corner,
-            ) else {
+            let Some(target) = slat_core::reanchored_park_frame(parked, &displays, &spaces, corner)
+            else {
                 continue;
             };
             match self.write_reanchored_park(surface, target) {

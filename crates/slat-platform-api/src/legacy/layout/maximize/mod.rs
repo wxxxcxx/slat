@@ -194,7 +194,7 @@ pub fn apply_maximize_layout(
         if window_id == target
             && !already_applied
             && animation_enabled
-            && crate::legacy::frame_is_visible(effect.frame(), &[screen_bounds])
+            && slat_core::frame_is_visible(effect.frame(), &[screen_bounds])
         {
             let reason = if last_applied.is_some() {
                 LayoutWindowReason::TargetChanged
@@ -223,15 +223,15 @@ pub fn apply_maximize_layout(
             let cover_frame = cover_visible_frame(last_applied, target, standins);
             let real_face = match last_applied {
                 Some(LayoutEffect::PlaceRealWindow(frame))
-                    if crate::legacy::frame_is_visible(frame, &[screen_bounds]) =>
+                    if slat_core::frame_is_visible(frame, &[screen_bounds]) =>
                 {
                     Some(frame)
                 }
                 _ => target_live_frame
-                    .filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds])),
+                    .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds])),
             };
             let target_really_on_screen = target_live_frame
-                .is_some_and(|frame| crate::legacy::frame_is_visible(frame, &[screen_bounds]));
+                .is_some_and(|frame| slat_core::frame_is_visible(frame, &[screen_bounds]));
             let park_face = if target_had_cover {
                 match cover_frame {
                     Some(face) if !target_really_on_screen => {

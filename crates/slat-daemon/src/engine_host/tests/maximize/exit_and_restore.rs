@@ -148,7 +148,7 @@ fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
 
     let parked = world.borrow().frames[&WindowId(1)];
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
+        !slat_core::frame_is_visible(parked, &[display]),
         "the constrained target is parked offscreen: {parked:?}"
     );
     assert!(
@@ -414,7 +414,7 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     );
     let parked = world.borrow().frames[&window_id];
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(parked, &[display]),
+        !slat_core::frame_is_visible(parked, &[display]),
         "the standard window is parked while Maximize is active: {parked:?}"
     );
     assert!(
@@ -439,7 +439,7 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     );
     let restored = world.borrow().frames[&window_id];
     assert!(
-        slat_platform_api::legacy::frame_is_visible(restored, &[display]),
+        slat_core::frame_is_visible(restored, &[display]),
         "exit pulls the already-parked window back even after its subrole changed: {restored:?}"
     );
     assert!(

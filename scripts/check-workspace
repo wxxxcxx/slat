@@ -142,6 +142,9 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-core/src/protocol/layout.rs"),
     Path("crates/slat-core/src/protocol/machine.rs"),
     Path("crates/slat-core/src/protocol/mod.rs"),
+    Path("crates/slat-core/src/restore/geometry.rs"),
+    Path("crates/slat-core/src/restore/mod.rs"),
+    Path("crates/slat-core/src/restore/types.rs"),
     Path("crates/slat-core/src/rules/action.rs"),
     Path("crates/slat-core/src/rules/facts.rs"),
     Path("crates/slat-core/src/rules/ledger.rs"),
@@ -249,11 +252,9 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/slat-platform-api/src/legacy/restore/core/window.rs"),
     Path("crates/slat-platform-api/src/legacy/restore/core/write.rs"),
     Path("crates/slat-platform-api/src/legacy/restore/diagnostics.rs"),
-    Path("crates/slat-platform-api/src/legacy/restore/geometry.rs"),
     Path("crates/slat-platform-api/src/legacy/restore/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/restore/parallel.rs"),
     Path("crates/slat-platform-api/src/legacy/restore/service.rs"),
-    Path("crates/slat-platform-api/src/legacy/restore/types.rs"),
     Path("crates/slat-platform-api/src/legacy/rules/mod.rs"),
     Path("crates/slat-platform-api/src/legacy/slot_drag/hover.rs"),
     Path("crates/slat-platform-api/src/legacy/slot_drag/mod.rs"),
@@ -377,13 +378,14 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use display::{",
         "pub use floating::{CoreFloatingLayer, WindowClass};",
         "pub use focus::{FocusCommand, FocusDirection, FocusOwner, SplitOrientation};",
-        "pub use geometry::{Point, Rect, Size, SizeConstraints};",
+        "pub use geometry::{Point, Rect, Size, SizeConstraints, calculate_offscreen_rect};",
         "pub use ids::{",
         "pub use key_modifiers::KeyModifiers;",
         "pub use keybinding::{",
         "pub use layout_params::{",
         "pub use navigation::{",
         "pub use protocol::{",
+        "pub use restore::{",
         "pub use rules::{",
         "pub use space_lifecycle::{",
         "pub use space_switch::SpaceSwitchAnimation;",
@@ -1329,6 +1331,9 @@ CORE_FORBIDDEN_RUNTIME_TOKEN = re.compile(
 # `SpaceSwitchAnimation::Instant` is a configured transition-mode name, not a
 # clock reading; only the defining module's variant references are allowed.
 CORE_INSTANT_TOKEN_ALLOWLIST = {Path("crates/slat-core/src/space_switch.rs")}
+# `Duration` is a pure policy value (retry settle, pass deadline), not a clock
+# read or wait, so the restore constants may name it.
+CORE_DURATION_TOKEN_ALLOWLIST = {Path("crates/slat-core/src/restore/types.rs")}
 CORE_FORBIDDEN_PUBLIC_EVENT_TOKEN = re.compile(r"\b(?:CoreEvent|handle_event)\b")
 
 
@@ -1366,7 +1371,12 @@ def check_core_invariants() -> None:
                 and source in CORE_INSTANT_TOKEN_ALLOWLIST
                 and ("Self::Instant" in line or line.strip() == "Instant,")
             )
-            if match and not allowed_instant:
+            allowed_duration = (
+                match is not None
+                and source in CORE_DURATION_TOKEN_ALLOWLIST
+                and match.group(0) in {"Duration", "std::time"}
+            )
+            if match and not allowed_instant and not allowed_duration:
                 fail(
                     f"slat-core production code must not use IO/clock/thread API "
                     f"{match.group(0)!r}: {source}:{number}"

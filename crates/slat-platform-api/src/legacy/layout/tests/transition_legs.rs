@@ -213,7 +213,7 @@ fn a_settled_unpark_moves_the_window_off_screen_before_resizing_it() {
         "the first leg moves the window off the visible area"
     );
     assert!(
-        !crate::legacy::frame_is_visible(legs[0].frame, &[screen]),
+        !slat_core::frame_is_visible(legs[0].frame, &[screen]),
         "the park rect is off screen: {:?}",
         legs[0].frame
     );
@@ -222,7 +222,7 @@ fn a_settled_unpark_moves_the_window_off_screen_before_resizing_it() {
         "the placement carries the layout's target frame"
     );
     assert!(
-        crate::legacy::frame_is_visible(legs[1].frame, &[screen]),
+        slat_core::frame_is_visible(legs[1].frame, &[screen]),
         "the placement ends on screen: {:?}",
         legs[1].frame
     );

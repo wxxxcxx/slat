@@ -107,12 +107,7 @@ pub use presentation::{
     frame_write_operations, interpolate_frame, is_layout_animation_enabled, landing_write_axes,
     sane_refresh_rate_hz,
 };
-pub use restore::{
-    ParallelRestoreService, RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE,
-    RESTORE_ENUMERATION_ATTEMPTS, RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RESTORE_SIZE,
-    RescueOutcome, RescueSummary, RestoreGroup, RestoreService, centered, frame_is_visible,
-    group_windows_by_pid, is_offscreen, reanchored_park_frame,
-};
+pub use restore::{ParallelRestoreService, RestoreService};
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
     RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, TitlePattern,

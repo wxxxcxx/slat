@@ -24,7 +24,9 @@ pub(crate) use objc2_core_graphics::{
 pub(crate) use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString,
 };
-pub(crate) use slat_core::{HotkeyAction, KeyBinding, KeyChord, LayoutConfig, LayoutPadding};
+pub(crate) use slat_core::{
+    HotkeyAction, KeyBinding, KeyChord, LayoutConfig, LayoutPadding, frame_is_visible, is_offscreen,
+};
 pub(crate) use slat_platform_api::legacy::{
     BackdropPresenting, BackdropState, Capture, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult, EngineFacts,
@@ -34,7 +36,6 @@ pub(crate) use slat_platform_api::legacy::{
     SpaceType, StandInContent, StandInPresenter, SystemEvent, SystemEventObserving, Window,
     WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
     WindowSpaceMoving, WindowTileState, WindowWriting, WriteIntent, evaluate_window_state,
-    frame_is_visible, is_offscreen,
 };
 use slat_platform_macos::{BackdropPresentationSpec, StandInPresentationSpec};
 pub(crate) use slat_platform_macos::{

@@ -20,7 +20,7 @@ fn monocle_entry_with_empty_memory_parks_the_visible_target_before_flight() {
     let target = LogicalWindowId(1);
     let live_frame = world.borrow().frames[&WindowId(1)];
     assert!(
-        slat_platform_api::legacy::frame_is_visible(live_frame, &[display]),
+        slat_core::frame_is_visible(live_frame, &[display]),
         "the fixture target starts on screen: {live_frame:?}"
     );
     host.spaces.clear_all_layout_memory();
@@ -115,10 +115,7 @@ fn monocle_entry_parks_a_target_that_memory_believes_is_covered() {
         "the visible real target parks before the flight: {before_settle:?}"
     );
     assert!(
-        !slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(1)],
-            &[display]
-        ),
+        !slat_core::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display]),
         "the real window really leaves the display: {:?}",
         world.borrow().frames[&WindowId(1)]
     );

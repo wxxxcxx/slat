@@ -385,5 +385,5 @@ pub(super) fn restore_settle_delay() -> std::time::Duration {
 
 #[cfg(not(test))]
 pub(super) fn restore_settle_delay() -> std::time::Duration {
-    slat_platform_api::legacy::RESTORE_SETTLE
+    slat_core::RESTORE_SETTLE
 }

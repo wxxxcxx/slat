@@ -197,10 +197,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     assert!(host.spaces.maximize_for_space(SpaceId(8)).is_none());
     let display = host.target_display().unwrap().visible_frame;
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(4)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
         "the exited maximize restores the parked neighbour: {:?}",
         world.borrow().frames[&WindowId(4)]
     );
@@ -213,10 +210,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
         "the retained Space exits once its display facts become readable"
     );
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&WindowId(2)],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the retried exit restores Space 7's parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
     );

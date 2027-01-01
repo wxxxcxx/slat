@@ -1,7 +1,8 @@
-use super::super::{RescueOutcome, RescueSummary, centered, is_offscreen, reanchored_park_frame};
-use crate::legacy::layout::calculate_offscreen_rect;
-use crate::legacy::{DisplayId, DisplayInfo, Rect, Size, SpaceId, SpaceInfo, SpaceType};
-use slat_core::OffscreenCorner;
+use crate::restore::{RescueOutcome, RescueSummary, centered, is_offscreen, reanchored_park_frame};
+use crate::{
+    DisplayId, DisplayInfo, OffscreenCorner, Point, Rect, Size, SpaceId, SpaceInfo, SpaceType,
+    calculate_offscreen_rect,
+};
 
 #[test]
 fn rescue_summary_never_reports_complete_when_a_write_was_refused() {
@@ -188,7 +189,7 @@ fn the_owner_display_anchors_the_rescue_when_it_still_lists_the_space() {
             .expect("the window was parked on the gone display");
     assert_eq!(
         reanchored.origin,
-        crate::legacy::Point::new(
+        Point::new(
             displays[1].visible_frame.origin.x + displays[1].visible_frame.size.width - 1.0,
             displays[1].visible_frame.origin.y + displays[1].visible_frame.size.height / 2.0
                 - 200.0

@@ -1,13 +1,13 @@
 use super::core::RestoreCore;
 use super::core::ScreenAreas;
 use super::diagnostics::CollectingDiagnostics;
-use super::types::{
-    RESTORE_ATTEMPTS, RESTORE_DEADLINE, RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RestoreGroup,
-    group_windows_by_pid,
-};
 use crate::legacy::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading,
     LogicalWindowId, ProcessId, WindowReading, WindowWriting,
+};
+use slat_core::{
+    RESTORE_ATTEMPTS, RESTORE_DEADLINE, RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RestoreGroup,
+    group_windows_by_pid,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;

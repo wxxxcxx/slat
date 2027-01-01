@@ -20,6 +20,7 @@ mod keybinding;
 mod layout_params;
 mod navigation;
 mod protocol;
+mod restore;
 mod rules;
 mod space_lifecycle;
 mod space_switch;
@@ -42,7 +43,7 @@ pub use display::{
 };
 pub use floating::{CoreFloatingLayer, WindowClass};
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, SplitOrientation};
-pub use geometry::{Point, Rect, Size, SizeConstraints};
+pub use geometry::{Point, Rect, Size, SizeConstraints, calculate_offscreen_rect};
 pub use ids::{
     ContainerId, ContainerIdParseError, DisplayId, LogicalWindowId, NodeId, ProcessId, SpaceId,
     SpaceType, SurfaceId, WindowId, WindowLayer,
@@ -68,6 +69,12 @@ pub use protocol::{
     LayoutRatioAction, Notification, NotificationLevel, WindowFacts, WindowOrigin, WorldFacts,
     compute_placement, compute_slot_rects, directional_chain_neighbour,
     directional_chain_neighbour_with_wrapping,
+};
+pub use restore::{
+    RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE, RESTORE_ENUMERATION_ATTEMPTS,
+    RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,
+    RestoreGroup, centered, frame_is_visible, group_windows_by_pid, is_offscreen,
+    reanchored_park_frame,
 };
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,

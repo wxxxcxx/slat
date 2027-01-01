@@ -520,8 +520,8 @@ fn maximize_floating_standard_target_and_focus_on_tiled_window_exits() {
     );
     assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&target));
     assert!(
-        !domain::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display])
-            && !domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        !slat_core::frame_is_visible(world.borrow().frames[&WindowId(1)], &[display])
+            && !slat_core::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the tiled neighbours park behind the maximized floating target"
     );
 

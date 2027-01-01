@@ -468,7 +468,7 @@ fn maximize_entry_parks_the_other_windows_instantly_while_the_cover_enlarges() {
         neighbour_result
             .transition
             .from
-            .is_none_or(|from| crate::legacy::frame_is_visible(from, &[screen]),),
+            .is_none_or(|from| slat_core::frame_is_visible(from, &[screen]),),
         "the park only moved the window off screen"
     );
     let events = fixture.state.borrow().events.clone();
@@ -976,7 +976,7 @@ fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
         "the park anchors at the landing size"
     );
     assert!(
-        !crate::legacy::frame_is_visible(legs[0].frame, &[screen]),
+        !slat_core::frame_is_visible(legs[0].frame, &[screen]),
         "the park rect is off screen, so the resize it precedes is invisible"
     );
     assert_eq!(legs[1].frame, neighbour_return);

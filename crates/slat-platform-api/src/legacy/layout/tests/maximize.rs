@@ -565,7 +565,7 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
         crate::legacy::FlightIntent::Land
     );
     assert!(
-        !crate::legacy::frame_is_visible(report.standin_cover_flights[1].from, &[screen]),
+        !slat_core::frame_is_visible(report.standin_cover_flights[1].from, &[screen]),
         "the sibling starts from its offscreen push-out origin"
     );
     let events = fixture.state.borrow().events.clone();

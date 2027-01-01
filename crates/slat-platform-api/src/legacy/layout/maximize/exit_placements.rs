@@ -74,7 +74,7 @@ pub fn apply_maximize_exit_placements(
         .last_applied
         .get(&target)
         .map(|applied| applied.frame())
-        .filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds]))
+        .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
         .unwrap_or_else(|| {
             super::maximize_target_rect(
                 screen_bounds,
@@ -292,7 +292,7 @@ fn exit_cover_flight(
         return None;
     }
     let visible = |frame: Option<Rect>| {
-        frame.filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds]))
+        frame.filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
     };
     let cover_face = visible(standins.stand_in_window_frame(target));
     let real_face = visible(origin_frame);

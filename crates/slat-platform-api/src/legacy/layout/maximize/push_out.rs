@@ -30,7 +30,7 @@ pub(super) fn target_origin_for_push(
     cover_visible_frame(memory.last_applied.get(&target).copied(), target, standins)
         .or_else(|| {
             target_previous_effect_frame
-                .filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds]))
+                .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
         })
         .or_else(|| {
             desktop
@@ -38,7 +38,7 @@ pub(super) fn target_origin_for_push(
                 .ok()
                 .flatten()
                 .and_then(|live| live.frame)
-                .filter(|frame| crate::legacy::frame_is_visible(*frame, &[screen_bounds]))
+                .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
         })
         .unwrap_or(target_rect)
 }

@@ -6,7 +6,7 @@ use super::{
 use crate::standin_host::{
     ParkingSuppressionOwner, SnapshotRuntime, StandInHost, StandInHostPorts,
 };
-use slat_core::LayoutConfig;
+use slat_core::{LayoutConfig, RescueOutcome, frame_is_visible, is_offscreen};
 use slat_engine::{ManualReconcileOutcome, ReconcileGate};
 use slat_platform_api::legacy::SystemEvent;
 use slat_platform_api::legacy::{
@@ -18,15 +18,15 @@ use slat_platform_api::legacy::{
     KnownSpaces, LayoutEffect, LiveWindow, MoveSpaceOutcome, MoveSpaceTarget, PassFacts,
     PassOrigin, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading,
     PointerWriting, PresentationBegin, PresentationDecision, ProcessId, Reach, ReadError, Rect,
-    Rect as DomainRect, RescueOutcome, RuleAction, RuleApplication, RuleDecision, RuleMatch,
-    RuleRef, RuleSet, RuleSpaceTarget, SlotDragState, SnapshotTarget, SpaceId, SpaceInfo,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation,
-    StageManagerObservation, StageManagerObserving, StandIn, StandInContent, StandInControl,
-    StandInControlCapabilities, StandInControlState, StandInControlsPresentation, StandInPresenter,
-    TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowRule, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriteError, WindowWriting, WriteIntent, WriteKind, frame_is_visible, is_offscreen,
+    Rect as DomainRect, RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet,
+    RuleSpaceTarget, SlotDragState, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
+    StageManagerObserving, StandIn, StandInContent, StandInControl, StandInControlCapabilities,
+    StandInControlState, StandInControlsPresentation, StandInPresenter, TitlePattern, Window,
+    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowRule, WindowScreenshot,
+    WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    WriteIntent, WriteKind,
 };
 use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use slat_testkit::{

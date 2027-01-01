@@ -100,10 +100,7 @@ fn new_standard_window_exits_maximize_but_sheets_and_file_panels_keep_their_fram
     );
     assert_eq!(host.spaces.maximize_target(), None);
     assert!(
-        slat_platform_api::legacy::frame_is_visible(
-            world.borrow().frames[&standard_id],
-            &[display]
-        ),
+        slat_core::frame_is_visible(world.borrow().frames[&standard_id], &[display]),
         "the new window is laid out in the restored ordinary layout: {:?}",
         world.borrow().frames[&standard_id]
     );

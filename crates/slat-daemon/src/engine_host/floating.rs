@@ -311,8 +311,7 @@ where
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let parked =
-            !screens.is_empty() && !slat_platform_api::legacy::frame_is_visible(before, &screens);
+        let parked = !screens.is_empty() && !slat_core::frame_is_visible(before, &screens);
         let intent = if parked {
             WriteIntent::park(requested)
         } else {

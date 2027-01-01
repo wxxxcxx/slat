@@ -1,7 +1,7 @@
 use crate::legacy::{
-    DisplayInfo, LiveWindow, Rect, SpaceId, owner_display_for_any, restore::frame_is_visible,
-    visible_space_for_window,
+    DisplayInfo, LiveWindow, Rect, SpaceId, owner_display_for_any, visible_space_for_window,
 };
+use slat_core::frame_is_visible;
 
 pub use slat_platform_api::{StandInLanding, StandInWrite};
 

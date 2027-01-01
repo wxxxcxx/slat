@@ -1,7 +1,6 @@
-use crate::legacy::layout::calculate_offscreen_rect;
-use crate::legacy::owner_display_for_any;
-use crate::legacy::{DisplayInfo, Rect, Size, SpaceId};
-use slat_core::OffscreenCorner;
+use crate::display::owner_display_for_any;
+use crate::geometry::calculate_offscreen_rect;
+use crate::{DisplayInfo, OffscreenCorner, Rect, Size, SpaceId};
 
 const EDGE_SLOP: f64 = 5.0;
 

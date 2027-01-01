@@ -7,10 +7,10 @@
 //! is reported instead, so a hung daemon never causes two writers at once.
 
 use crate::rpc_helpers::{request, socket_path};
+use slat_core::{RESTORE_ATTEMPTS, RESTORE_SETTLE, RescueOutcome, RescueSummary};
 use slat_ipc::{RPCMethod, RPCResponse, RpcCallError, RpcClient};
 use slat_platform_api::legacy::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, RESTORE_ATTEMPTS, RESTORE_SETTLE,
-    ReadError, RescueOutcome, RescueSummary, RestoreService,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ReadError, RestoreService,
 };
 use slat_platform_macos::{SystemDesktop, SystemWindowWriter};
 use std::time::Duration;
