@@ -552,9 +552,7 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
 
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
         window_id: id,
-        state: crate::legacy::WindowTileState::Normal {
-            frame: target_return,
-        },
+        state: crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
     }];
     let config = fixture.tree.config.clone();
     let report = crate::legacy::layout::apply_maximize_exit_placements(
@@ -623,7 +621,7 @@ fn exit_capture_fixture(id: LogicalWindowId) -> (Fixture, Rect) {
 fn exit_placements_report(
     fixture: &mut Fixture,
     memory: &mut LayoutMemory,
-    state: crate::legacy::WindowTileState,
+    state: crate::legacy::LayoutEffect,
 ) -> crate::legacy::layout::LayoutPassReport {
     let id = crate::legacy::LogicalWindowId(5_400_743);
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
@@ -669,9 +667,7 @@ fn maximize_exit_registers_a_capture_for_a_cover_it_inherits() {
     let report = exit_placements_report(
         &mut fixture,
         &mut memory,
-        crate::legacy::WindowTileState::Normal {
-            frame: target_return,
-        },
+        crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
     );
 
     assert_eq!(
@@ -713,7 +709,7 @@ fn maximize_exit_registers_a_capture_for_a_proxy_cover_already_on_screen() {
     let report = exit_placements_report(
         &mut fixture,
         &mut memory,
-        crate::legacy::WindowTileState::SnapshotProxy {
+        crate::legacy::LayoutEffect::SnapshotProxy {
             proxy_rect,
             offscreen_rect,
             target_aspect_ratio: 4.0 / 3.0,
@@ -774,9 +770,7 @@ fn maximize_exit_animates_the_real_window_when_the_restored_frame_fits() {
 
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
         window_id: id,
-        state: crate::legacy::WindowTileState::Normal {
-            frame: target_return,
-        },
+        state: crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
     }];
     let config = fixture.tree.config.clone();
     let report = crate::legacy::layout::apply_maximize_exit_placements(
@@ -848,7 +842,7 @@ fn maximize_exit_substitutes_a_cover_when_the_restored_frame_cannot_hold_the_win
 
     let placements = [crate::legacy::layout::MaximizeExitPlacement {
         window_id: id,
-        state: crate::legacy::WindowTileState::SnapshotProxy {
+        state: crate::legacy::LayoutEffect::SnapshotProxy {
             proxy_rect,
             offscreen_rect,
             target_aspect_ratio: 4.0 / 3.0,
@@ -932,15 +926,11 @@ fn maximize_exit_moves_a_parked_neighbour_off_screen_before_resizing_it() {
     let placements = [
         MaximizeExitPlacement {
             window_id: target,
-            state: crate::legacy::WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: crate::legacy::LayoutEffect::PlaceRealWindow(target_return),
         },
         MaximizeExitPlacement {
             window_id: neighbour,
-            state: crate::legacy::WindowTileState::Normal {
-                frame: neighbour_return,
-            },
+            state: crate::legacy::LayoutEffect::PlaceRealWindow(neighbour_return),
         },
     ];
     crate::legacy::layout::apply_maximize_exit_placements(

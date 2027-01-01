@@ -26,17 +26,17 @@ pub(crate) use objc2_foundation::{
 };
 pub(crate) use slat_core::{
     FloatingGeometry, GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, LayoutConfig,
-    LayoutPadding, frame_is_visible, is_offscreen,
+    LayoutPadding, PlacementOutcome, frame_is_visible, is_offscreen,
 };
 pub(crate) use slat_platform_api::legacy::{
     BackdropPresenting, BackdropState, Capture, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayId, EngineCommand, EngineCommandResult, EngineFacts,
-    FocusDirection, FocusOwner, KnownSpaces, LogicalWindowId, PermissionReading, Point,
-    PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
-    RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StandInContent,
-    StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
+    FocusDirection, FocusOwner, KnownSpaces, LayoutEffect, LogicalWindowId, PermissionReading,
+    Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ProcessId,
+    ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
+    StandInContent, StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
     WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowSpaceMoving,
-    WindowTileState, WindowWriting, WriteIntent, evaluate_window_state,
+    WindowWriting, WriteIntent, evaluate_layout_effect, evaluate_placement_with_limits,
 };
 use slat_platform_macos::{BackdropPresentationSpec, StandInPresentationSpec};
 pub(crate) use slat_platform_macos::{

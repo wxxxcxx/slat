@@ -1,10 +1,10 @@
 use super::support::{fixture, run};
 use crate::legacy::layout::{
-    CLAMPED_RETRY_LIMIT, LayoutMemory, LayoutMemoryExt, MismatchProgress, WindowTileState,
-    evaluate_window_state,
+    CLAMPED_RETRY_LIMIT, LayoutEffect, LayoutMemory, LayoutMemoryExt, MismatchProgress,
+    evaluate_layout_effect, evaluate_placement_with_limits,
 };
 use crate::legacy::{LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
-use slat_core::LayoutConfig;
+use slat_core::{LayoutConfig, PlacementOutcome};
 
 #[test]
 fn manual_reconcile_rearms_a_clamped_window() {
@@ -169,13 +169,15 @@ fn snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor() {
         ..WindowLimits::unconstrained()
     };
 
-    let snapshot = evaluate_window_state(
+    let snapshot = evaluate_layout_effect(
         limits,
+        None,
         Rect::new(100.0, 100.0, 300.0, 300.0),
         screen,
         &config,
-    );
-    let WindowTileState::SnapshotProxy {
+    )
+    .0;
+    let LayoutEffect::SnapshotProxy {
         proxy_rect,
         offscreen_rect,
         target_aspect_ratio,
@@ -191,10 +193,17 @@ fn snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor() {
 
     // A container below the old icon-only threshold still renders the same
     // snapshot proxy and keeps its capture target.
-    let small = evaluate_window_state(limits, Rect::new(50.0, 50.0, 150.0, 120.0), screen, &config);
+    let small = evaluate_layout_effect(
+        limits,
+        None,
+        Rect::new(50.0, 50.0, 150.0, 120.0),
+        screen,
+        &config,
+    )
+    .0;
     assert_eq!(
         small,
-        WindowTileState::SnapshotProxy {
+        LayoutEffect::SnapshotProxy {
             proxy_rect: Rect::new(50.0, 50.0, 150.0, 120.0),
             offscreen_rect: Rect::new(1919.0, 1079.0, 500.0, 400.0),
             target_aspect_ratio: 1.25,
@@ -234,20 +243,19 @@ fn memory_projects_a_snapshot_target_only_while_the_window_is_a_proxy() {
 
 #[test]
 fn a_container_within_eight_points_of_the_minimum_stays_centered() {
-    let state = evaluate_window_state(
+    let state = evaluate_placement_with_limits(
         WindowLimits {
             min_width: Some(360.0),
             min_height: Some(240.0),
             ..WindowLimits::unconstrained()
         },
+        None,
         Rect::new(100.0, 100.0, 352.5, 443.0),
-        Rect::new(0.0, 0.0, 1000.0, 800.0),
-        &LayoutConfig::default(),
     );
 
     assert_eq!(
         state,
-        WindowTileState::Centered {
+        PlacementOutcome::Centered {
             frame: Rect::new(96.25, 100.0, 360.0, 443.0),
             container_rect: Rect::new(100.0, 100.0, 352.5, 443.0),
         }

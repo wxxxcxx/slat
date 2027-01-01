@@ -1,4 +1,3 @@
-use super::super::containment::WindowTileState;
 use super::super::effect::LayoutEffect;
 use crate::legacy::{LogicalWindowId, Rect, Size, SnapshotTarget, WindowLimits};
 
@@ -45,10 +44,6 @@ pub trait LayoutMemoryExt {
     /// instead of reusing whatever was registered when the stand-in was
     /// dismissed. `None` means the remembered state is not a proxy any more.
     fn projected_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget>;
-
-    /// The last projected window state, used by Maximize to restore a
-    /// floating target's original Normal or proxy presentation on exit.
-    fn state_for_window(&self, window_id: LogicalWindowId) -> Option<WindowTileState>;
 
     /// Record that a gesture-owned settlement left `window_id` as a resident
     /// Snapshot Proxy at `proxy_rect` (Split Handle drag release). Clears the
@@ -98,14 +93,6 @@ impl LayoutMemoryExt for LayoutMemory {
 
     fn projected_snapshot_target(&self, window_id: LogicalWindowId) -> Option<SnapshotTarget> {
         self.applied(window_id)?.snapshot_target()
-    }
-
-    fn state_for_window(&self, window_id: LogicalWindowId) -> Option<WindowTileState> {
-        match self.applied(window_id)? {
-            LayoutEffect::PlaceRealWindow(frame) => Some(WindowTileState::Normal { frame }),
-            effect @ LayoutEffect::SnapshotProxy { .. } => Some(effect.to_state()),
-            LayoutEffect::ParkedRealWindow { .. } => None,
-        }
     }
 
     fn record_resident_proxy(

@@ -1,4 +1,4 @@
-use crate::legacy::{LogicalWindowId, Rect, WindowClass};
+use crate::legacy::{LayoutEffect, LogicalWindowId, Rect, WindowClass};
 use std::collections::BTreeMap;
 
 /// Result of [`crate::legacy::KnownSpaces::ensure_space`].
@@ -100,9 +100,9 @@ pub struct MaximizeState {
     pub layer: MaximizeLayer,
     pub target_was_parked: bool,
     pub target_was_proxy: bool,
-    pub target_return_state: Option<crate::legacy::WindowTileState>,
+    pub target_return_state: Option<LayoutEffect>,
     pub parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
-    pub parked_return_states: BTreeMap<LogicalWindowId, crate::legacy::WindowTileState>,
+    pub parked_return_states: BTreeMap<LogicalWindowId, LayoutEffect>,
     /// The Window Chain when Maximize began. A parkable standard window that
     /// joins the chain later ends Maximize.
     pub chain_at_entry: Vec<LogicalWindowId>,
@@ -115,9 +115,9 @@ pub struct MaximizeExit {
     pub layer: MaximizeLayer,
     pub target_was_parked: bool,
     pub target_was_proxy: bool,
-    pub target_return_state: Option<crate::legacy::WindowTileState>,
+    pub target_return_state: Option<LayoutEffect>,
     pub parked_return_frames: BTreeMap<LogicalWindowId, Rect>,
-    pub parked_return_states: BTreeMap<LogicalWindowId, crate::legacy::WindowTileState>,
+    pub parked_return_states: BTreeMap<LogicalWindowId, LayoutEffect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
