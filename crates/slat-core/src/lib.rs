@@ -12,20 +12,28 @@ mod color;
 mod config;
 mod display;
 mod floating;
+mod floating_classifier;
+mod floating_geometry;
 mod focus;
 mod geometry;
 mod ids;
 mod key_modifiers;
 mod keybinding;
+mod layout_memory;
 mod layout_params;
 mod navigation;
+mod placement;
 mod protocol;
 mod restore;
 mod rules;
 mod space_lifecycle;
 mod space_switch;
+mod tree;
 
-pub use chain::{DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry};
+pub use chain::{
+    DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
+    spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
+};
 pub use color::{BackdropColor, PresentationColor};
 pub use config::{
     BackdropConfig, BackdropStateConfig, LAYOUT_TRANSITION_DURATION_DEFAULT_MS,
@@ -42,6 +50,15 @@ pub use display::{
     space_is_fullscreen, visible_space_for_window,
 };
 pub use floating::{CoreFloatingLayer, WindowClass};
+pub use floating_classifier::{
+    DIALOG_SUBROLE, FloatingClassificationCache, MaximizeWindowDisposition, OPEN_PANEL_IDENTIFIER,
+    SAVE_PANEL_IDENTIFIER, STANDARD_WINDOW_SUBROLE, SYSTEM_DIALOG_SUBROLE,
+    WindowClassificationFacts, WindowClassifier,
+};
+pub use floating_geometry::{
+    FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
+    SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
+};
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, SplitOrientation};
 pub use geometry::{Point, Rect, Size, SizeConstraints, calculate_offscreen_rect};
 pub use ids::{
@@ -53,6 +70,10 @@ pub use keybinding::{
     HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
     KeyChordError,
 };
+pub use layout_memory::{
+    CLAMPED_RETRY_LIMIT, LayoutMemory, LayoutRecord, LayoutWindowFacts, MismatchProgress,
+    layout_in_place,
+};
 pub use layout_params::{
     DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping, LayoutPadding, RATIO_SHARE_MAX,
     RATIO_SHARE_MIN,
@@ -62,6 +83,10 @@ pub use navigation::{
     SpaceTarget, active_display, adjacent_display, adjacent_space, adjacent_space_with_wrap,
     focus_display, resolve_display_target, resolve_space_target, resolve_space_target_from,
     space_at_index, space_strip_ordinal,
+};
+pub use placement::{
+    ORIGIN_TOLERANCE, PlacementOutcome, SIZE_TOLERANCE, evaluate_placement,
+    rectangles_within_tolerance,
 };
 pub use protocol::{
     ChainEdge, CommandKind, CommandOutcome, CommandRejection, CoreCommand, CoreLayoutParams,
@@ -86,3 +111,4 @@ pub use space_lifecycle::{
     plan_destroy_space, plan_move_space,
 };
 pub use space_switch::SpaceSwitchAnimation;
+pub use tree::{ContainerNode, ContainerTree};

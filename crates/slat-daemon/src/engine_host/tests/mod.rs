@@ -6,27 +6,30 @@ use super::{
 use crate::standin_host::{
     ParkingSuppressionOwner, SnapshotRuntime, StandInHost, StandInHostPorts,
 };
-use slat_core::{LayoutConfig, RescueOutcome, frame_is_visible, is_offscreen};
+use slat_core::{
+    FloatingMoveOutcome, GeometryOutcome, LayoutConfig, RescueOutcome, frame_is_visible,
+    is_offscreen,
+};
 use slat_engine::{ManualReconcileOutcome, ReconcileGate};
+use slat_platform_api::legacy::LayoutMemoryExt;
 use slat_platform_api::legacy::SystemEvent;
 use slat_platform_api::legacy::{
     BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
     ContainerSwapRejection, CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget,
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
-    DisplayInfo, EngineCommand, EngineCommandResult, FloatingMoveOutcome, FocusCommand,
-    FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting, KnownSpaceView,
-    KnownSpaces, LayoutEffect, LiveWindow, MoveSpaceOutcome, MoveSpaceTarget, PassFacts,
-    PassOrigin, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading,
-    PointerWriting, PresentationBegin, PresentationDecision, ProcessId, Reach, ReadError, Rect,
-    Rect as DomainRect, RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet,
-    RuleSpaceTarget, SlotDragState, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
-    StageManagerObserving, StandIn, StandInContent, StandInControl, StandInControlCapabilities,
-    StandInControlState, StandInControlsPresentation, StandInPresenter, TitlePattern, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowRule, WindowScreenshot,
-    WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    WriteIntent, WriteKind,
+    DisplayInfo, EngineCommand, EngineCommandResult, FocusCommand, FocusDirection, FocusOwner,
+    InteractionPresenting, KnownSpaceView, KnownSpaces, LayoutEffect, LiveWindow, MoveSpaceOutcome,
+    MoveSpaceTarget, PassFacts, PassOrigin, PauseReason, Point, PointerCursor, PointerEvent,
+    PointerOrigin, PointerReading, PointerWriting, PresentationBegin, PresentationDecision,
+    ProcessId, Reach, ReadError, Rect, Rect as DomainRect, RuleAction, RuleApplication,
+    RuleDecision, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, SlotDragState, SnapshotTarget,
+    SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
+    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
+    StandInControl, StandInControlCapabilities, StandInControlState, StandInControlsPresentation,
+    StandInPresenter, TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions,
+    WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowRule, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowWriteError, WindowWriting, WriteIntent, WriteKind,
 };
 use slat_platform_api::{ResizeCompletion, SnapshotWorkerEvent};
 use slat_testkit::{

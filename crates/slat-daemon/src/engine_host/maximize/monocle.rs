@@ -9,6 +9,7 @@
 
 use super::lifecycle::MaximizeExitAttempt;
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -192,7 +193,7 @@ where
                         .and_then(|surface| self.desktop.live_window(surface).ok().flatten())
                         .is_some_and(|live| {
                             slat_platform_api::legacy::maximize_window_disposition(&live)
-                                == slat_platform_api::legacy::MaximizeWindowDisposition::Park
+                                == slat_core::MaximizeWindowDisposition::Park
                         })
                 });
             if !target_lost && !new_chain_window {
@@ -307,7 +308,7 @@ where
                 .and_then(|surface| self.desktop.live_window(surface).ok().flatten());
             if live.as_ref().is_some_and(|live| {
                 slat_platform_api::legacy::maximize_window_disposition(live)
-                    == slat_platform_api::legacy::MaximizeWindowDisposition::LeaveVisible
+                    == slat_core::MaximizeWindowDisposition::LeaveVisible
             }) {
                 continue;
             }

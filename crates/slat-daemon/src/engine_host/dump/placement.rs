@@ -1,4 +1,10 @@
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
+
+type LayoutMemory = slat_core::LayoutMemory<
+    slat_platform_api::legacy::LayoutEffect,
+    slat_platform_api::legacy::WindowLimits,
+>;
 
 pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     pub(in crate::engine_host) slot: Option<usize>,
@@ -7,7 +13,7 @@ pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
     /// WindowServer bounds for the real window, read in the same dump call so
     /// the frame does not trail Slat's own writes behind the AX snapshot.
     pub(in crate::engine_host) real_bounds: Option<Rect>,
-    pub(in crate::engine_host) memory: &'a slat_platform_api::legacy::LayoutMemory,
+    pub(in crate::engine_host) memory: &'a LayoutMemory,
     pub(in crate::engine_host) focus_owner: &'a FocusOwner,
     /// The owning display of the Known Space, and the rule tier that named it.
     /// Both are `None` for an unowned Space.

@@ -87,8 +87,8 @@ fn maximize_layout_centres_a_target_whose_limits_cannot_fill_the_visible_frame()
         ))
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(expected))
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(expected))
     );
     // The read limits are the pass's newest fact, so the next transition check
     // and the exit both judge the centred frame against them.

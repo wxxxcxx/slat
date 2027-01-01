@@ -1,7 +1,7 @@
 use super::support::{fixture, fixture_for, run};
 use super::transition_support::{animated, command_pass, hand_preview, write_entry};
 use crate::legacy::layout::{
-    LayoutMemory, LayoutWindowStatus, apply_settled_preview_with_transitions,
+    LayoutMemory, LayoutMemoryExt, LayoutWindowStatus, apply_settled_preview_with_transitions,
     calculate_offscreen_rect, preview_settled_layout,
 };
 use crate::legacy::{
@@ -92,10 +92,8 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
     }
     assert_eq!(report.writes, 0, "no real-window target writes this pass");
     assert!(
-        !memory
-            .last_applied
-            .contains_key(&LogicalWindowId(5_200_070))
-            || memory.last_applied[&LogicalWindowId(5_200_070)].frame()
+        memory.applied(LogicalWindowId(5_200_070)).is_none()
+            || memory.applied(LogicalWindowId(5_200_070)).unwrap().frame()
                 == before[&LogicalWindowId(5_200_070)],
         "the remembered effect stays the pre-swap one until the landing"
     );
@@ -214,7 +212,7 @@ fn a_disabled_directive_writes_every_changed_window_instantly() {
         .iter()
         .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
     {
-        let target = memory.last_applied[&entry.window_id].frame();
+        let target = memory.applied(entry.window_id).unwrap().frame();
         assert!(
             fixture
                 .state
@@ -325,7 +323,7 @@ fn an_off_screen_target_writes_instantly_under_the_directive() {
 
     assert!(begins.is_empty());
     assert_eq!(fixture.state.borrow().writes, vec![(id, off_screen)]);
-    assert!(memory.last_applied.contains_key(&id));
+    assert!(memory.applied(id).is_some());
 }
 
 /// A refused park keeps the cover where it is and reports the refusal;
@@ -395,7 +393,7 @@ fn a_refused_park_reports_and_starts_no_timeline() {
             .any(|(window_id, rect, _)| *window_id == ids[0] && *rect == from),
         "the cover stays over the window it failed to park"
     );
-    assert!(!memory.last_applied.contains_key(&ids[0]));
+    assert!(memory.applied(ids[0]).is_none());
 }
 
 /// The resident static stand-in's settled routing (ADR-0044 §1, 2026-12-04

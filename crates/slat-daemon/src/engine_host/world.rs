@@ -298,7 +298,7 @@ where
             let memory_frame = self
                 .spaces
                 .layout_memory_for_space(space)
-                .and_then(|memory| memory.applied_effect(logical))
+                .and_then(|memory| memory.applied(logical))
                 .map(slat_platform_api::legacy::LayoutEffect::frame);
             let (frame, constrain, write_source) = if floating {
                 match captured_write.as_ref() {

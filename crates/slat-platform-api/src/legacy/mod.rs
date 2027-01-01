@@ -4,7 +4,6 @@ mod backdrop;
 mod chain;
 mod engine;
 mod floating;
-mod floating_geometry;
 mod focus;
 mod ids {
     use slat_core::{LogicalWindowId, WindowId};
@@ -35,7 +34,6 @@ mod restore;
 mod rules;
 mod slot_drag;
 mod standin;
-mod tree;
 mod window;
 
 pub use backdrop::{
@@ -51,14 +49,7 @@ pub use engine::{
     EngineCommandResult, EngineFacts, FullscreenOutcome, MaximizeOutcome, PauseReason,
     QuitAppOutcome,
 };
-pub use floating::{
-    MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts, is_non_standard_window,
-    maximize_window_disposition,
-};
-pub use floating_geometry::{
-    FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
-    SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
-};
+pub use floating::{is_non_standard_window, maximize_window_disposition};
 pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
 pub use known_spaces::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
@@ -69,7 +60,7 @@ pub use known_spaces::{
 };
 pub use layout::{
     FrameTransition, InteractivePreview, InteractivePreviewEntry, InterruptibleLayoutPresentation,
-    LayoutEffect, LayoutMemory, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
+    LayoutEffect, LayoutMemoryExt, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
     LayoutWindowStatus, MaximizeExitPlacement, MaximizeExitPlanInput, MaximizeLayoutContext,
     ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, StandInCoverFlight,
     TransitionInterruption, WindowTileState, accommodates,
@@ -126,6 +117,7 @@ pub use slat_core::{
     resolve_space_target_from, space_at_index, space_is_fullscreen, space_strip_ordinal,
     visible_space_for_window,
 };
+pub use slat_core::{ContainerNode, ContainerTree, SplitOrientation, WindowClass};
 pub use slat_platform_api::{BackdropState, ToastLevel, ToastText};
 pub use slat_platform_api::{
     Capture, CaptureFailure, ControlAvailability, RgbaPixels, StandInControl, StandInControlAction,
@@ -148,7 +140,6 @@ pub use standin::{
     StandInLandingFacts, StandInMode, StandInPresenter, StandInWrite, stand_in_landing,
     stand_in_write_from_layout_status,
 };
-pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
     WindowSnapshot, contains_point, fill_missing_sizes,

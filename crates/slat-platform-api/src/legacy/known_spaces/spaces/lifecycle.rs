@@ -1,9 +1,8 @@
 use super::super::state::KnownSpaceState;
 use super::super::types::{KnownSpaceSwitchOutcome, SpaceCreationOutcome};
 use super::super::view::KnownSpaceView;
-use crate::legacy::{
-    ContainerTree, LayoutMemory, LogicalWindowId, SlotProfile, SpaceId, WindowClass,
-};
+use crate::legacy::layout::LayoutMemory;
+use crate::legacy::{ContainerTree, LogicalWindowId, SlotProfile, SpaceId, WindowClass};
 use slat_core::CoreFloatingLayer;
 use slat_core::LayoutConfig;
 use std::collections::BTreeMap;

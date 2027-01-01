@@ -48,8 +48,8 @@ fn landing_writes_one_unpark_then_withdraws_the_cover() {
     );
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert_eq!(
-        memory.last_applied[&id],
-        LayoutEffect::PlaceRealWindow(target)
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(target))
     );
 }
 
@@ -94,8 +94,8 @@ fn an_off_space_landing_writes_one_unpark_through_the_off_space_locator() {
     );
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert_eq!(
-        memory.last_applied[&id],
-        LayoutEffect::PlaceRealWindow(target)
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(target))
     );
 }
 
@@ -138,7 +138,7 @@ fn a_refused_landing_retains_the_cover_with_diagnostics() {
         "{messages:?}"
     );
     assert!(fixture.standins.dismissals.borrow().is_empty());
-    assert!(!memory.last_applied.contains_key(&id));
+    assert!(memory.applied(id).is_none());
 }
 
 /// The background-Space landing shares the refusal semantics: a rejected
@@ -185,7 +185,7 @@ fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
         "the cover stays until reconcile converges"
     );
     assert!(
-        !memory.last_applied.contains_key(&id),
+        memory.applied(id).is_none(),
         "a refused landing records no target"
     );
 }
@@ -291,8 +291,7 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
     );
     assert!(
         memory
-            .last_applied
-            .get(&id)
+            .applied(id)
             .is_some_and(|effect| matches!(effect, LayoutEffect::SnapshotProxy { .. })),
         "the window rests in the proxy state before the drag"
     );
@@ -359,8 +358,8 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
         "the real frame lands before the stand-in retreats"
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(frame)),
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(frame)),
         "the restore is remembered, so the next pass converges"
     );
 }
@@ -419,8 +418,7 @@ fn a_refused_restore_write_leaves_the_proxy_standin_covering() {
     );
     assert!(
         memory
-            .last_applied
-            .get(&id)
+            .applied(id)
             .is_some_and(|effect| matches!(effect, LayoutEffect::SnapshotProxy { .. })),
         "the refused restore leaves the remembered proxy effect for the next pass"
     );

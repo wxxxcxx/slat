@@ -55,7 +55,7 @@ pub fn preview_interactive_layout(
         let Some(container_rect) = layouts.get(&node_id).copied() else {
             continue;
         };
-        let previous = memory.last_applied.get(&window_id).copied();
+        let previous = memory.applied(window_id);
         let effect = if let Some(facts) = memory.window_facts(window_id) {
             let state = evaluate_window_state_with_frame(
                 facts.limits,

@@ -7,5 +7,5 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub use node::{ContainerNode, SplitOrientation};
+pub use node::ContainerNode;
 pub use state::ContainerTree;

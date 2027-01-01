@@ -300,8 +300,8 @@ impl super::ToastText {
     }
 
     /// Warning toast for a floating move that could not execute.
-    pub fn floating_move_refused(outcome: crate::legacy::FloatingMoveOutcome) -> Option<Self> {
-        use crate::legacy::FloatingMoveOutcome::*;
+    pub fn floating_move_refused(outcome: slat_core::FloatingMoveOutcome) -> Option<Self> {
+        use slat_core::FloatingMoveOutcome::*;
         let message = match outcome {
             Applied | Clamped(_) => return None,
             NoFloatingFocus => "No focused floating window",

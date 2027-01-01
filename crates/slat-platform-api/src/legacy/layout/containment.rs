@@ -1,12 +1,9 @@
 use super::effect::LayoutEffect;
 use super::reconcile::in_place;
 use crate::legacy::{Rect, Size, WindowLimits};
-use slat_core::{LayoutConfig, OffscreenCorner};
+use slat_core::{LayoutConfig, PlacementOutcome, evaluate_placement};
 
-pub const ORIGIN_TOLERANCE: f64 = 1.0;
-pub const SIZE_TOLERANCE: f64 = 2.0;
 const MAX_CONSTRAINT_SENTINEL: f64 = 50_000.0;
-const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowTileState {
@@ -69,8 +66,6 @@ pub fn evaluate_window_state_with_frame(
     screen_bounds: Rect,
     config: &LayoutConfig,
 ) -> WindowTileState {
-    let width = container_rect.size.width;
-    let height = container_rect.size.height;
     let min_width = if limits.min_width_known {
         limits.min_width.unwrap_or(0.0)
     } else {
@@ -92,66 +87,49 @@ pub fn evaluate_window_state_with_frame(
         None
     };
 
-    // A few points below a hard minimum is a rounding/drag artifact: keep the
-    // real window and overhang by at most half the slack on each side.
-    let below_min_width = min_width > 0.0 && width < min_width;
-    let below_min_height = min_height > 0.0 && height < min_height;
-    let beyond_min_width = min_width > 0.0 && width < min_width - MINIMUM_SIZE_SHRINK_SLACK;
-    let beyond_min_height = min_height > 0.0 && height < min_height - MINIMUM_SIZE_SHRINK_SLACK;
+    let constraints = slat_core::SizeConstraints {
+        min: (min_width > 0.0 || min_height > 0.0)
+            .then(|| slat_core::Size::new(min_width, min_height)),
+        max: (max_width.is_some() || max_height.is_some()).then(|| {
+            slat_core::Size::new(
+                max_width.unwrap_or(f64::INFINITY),
+                max_height.unwrap_or(f64::INFINITY),
+            )
+        }),
+    };
 
-    if beyond_min_width || beyond_min_height {
-        let target_aspect_ratio = if height > 0.0 { width / height } else { 1.0 };
-        let base_min_width = min_width.max(50.0);
-        let base_min_height = min_height.max(50.0);
-        let best_capture_size = Size::new(
-            base_min_width.max(base_min_height * target_aspect_ratio),
-            base_min_height.max(base_min_width / target_aspect_ratio),
-        );
-        let offscreen_rect =
-            calculate_offscreen_rect(best_capture_size, screen_bounds, config.offscreen_corner);
+    match evaluate_placement(container_rect, constraints) {
+        PlacementOutcome::BelowMinimum { container_rect } => {
+            let width = container_rect.size.width;
+            let height = container_rect.size.height;
+            let target_aspect_ratio = if height > 0.0 { width / height } else { 1.0 };
+            let base_min_width = min_width.max(50.0);
+            let base_min_height = min_height.max(50.0);
+            let best_capture_size = Size::new(
+                base_min_width.max(base_min_height * target_aspect_ratio),
+                base_min_height.max(base_min_width / target_aspect_ratio),
+            );
+            let offscreen_rect = slat_core::calculate_offscreen_rect(
+                best_capture_size,
+                screen_bounds,
+                config.offscreen_corner,
+            );
 
-        return WindowTileState::SnapshotProxy {
-            proxy_rect: container_rect,
-            offscreen_rect,
-            target_aspect_ratio,
-            best_capture_size,
-        };
-    }
-
-    let over_max_width = max_width.is_some_and(|maximum| width > maximum);
-    let over_max_height = max_height.is_some_and(|maximum| height > maximum);
-    // Invariant: `over_max_width`/`over_max_height` were computed with
-    // `is_some_and` just above, so the matching limit is `Some` here.
-    #[allow(clippy::unwrap_used)]
-    if over_max_width || over_max_height || below_min_width || below_min_height {
-        let target_width = if over_max_width {
-            max_width.unwrap()
-        } else if below_min_width {
-            min_width
-        } else {
-            width
-        };
-        let target_height = if over_max_height {
-            max_height.unwrap()
-        } else if below_min_height {
-            min_height
-        } else {
-            height
-        };
-        let frame = Rect::new(
-            container_rect.origin.x + (width - target_width) / 2.0,
-            container_rect.origin.y + (height - target_height) / 2.0,
-            target_width,
-            target_height,
-        );
-        return WindowTileState::Centered {
+            WindowTileState::SnapshotProxy {
+                proxy_rect: container_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            }
+        }
+        PlacementOutcome::Centered {
             frame,
             container_rect,
-        };
-    }
-
-    WindowTileState::Normal {
-        frame: container_rect,
+        } => WindowTileState::Centered {
+            frame,
+            container_rect,
+        },
+        PlacementOutcome::Normal { frame } => WindowTileState::Normal { frame },
     }
 }
 
@@ -230,41 +208,6 @@ pub fn persistent_stand_in_limits(limits: WindowLimits, live_frame: Option<Rect>
         projected.min_height_known = live_frame.is_some();
     }
     projected
-}
-
-pub fn calculate_offscreen_rect(
-    window_size: Size,
-    screen_bounds: Rect,
-    corner: OffscreenCorner,
-) -> Rect {
-    let width = window_size.width;
-    let height = window_size.height;
-    match corner {
-        OffscreenCorner::BottomRight => Rect::new(
-            screen_bounds.origin.x + screen_bounds.size.width - 1.0,
-            screen_bounds.origin.y + screen_bounds.size.height - 1.0,
-            width,
-            height,
-        ),
-        OffscreenCorner::BottomLeft => Rect::new(
-            screen_bounds.origin.x - width + 1.0,
-            screen_bounds.origin.y + screen_bounds.size.height - 1.0,
-            width,
-            height,
-        ),
-        OffscreenCorner::Right => Rect::new(
-            screen_bounds.origin.x + screen_bounds.size.width - 1.0,
-            screen_bounds.origin.y + screen_bounds.size.height / 2.0 - height / 2.0,
-            width,
-            height,
-        ),
-        OffscreenCorner::Left => Rect::new(
-            screen_bounds.origin.x - width + 1.0,
-            screen_bounds.origin.y + screen_bounds.size.height / 2.0 - height / 2.0,
-            width,
-            height,
-        ),
-    }
 }
 
 fn valid_max(value: Option<f64>) -> Option<f64> {
@@ -363,14 +306,4 @@ pub fn planned_window_write(
             },
         },
     })
-}
-
-/// Whether two rectangles agree within the layout tolerances: 1pt on each
-/// origin coordinate and 2pt on each size dimension. A difference exactly at
-/// the tolerance counts as equal.
-pub fn rectangles_within_tolerance(expected: Rect, actual: Rect) -> bool {
-    (expected.origin.x - actual.origin.x).abs() <= ORIGIN_TOLERANCE
-        && (expected.origin.y - actual.origin.y).abs() <= ORIGIN_TOLERANCE
-        && (expected.size.width - actual.size.width).abs() <= SIZE_TOLERANCE
-        && (expected.size.height - actual.size.height).abs() <= SIZE_TOLERANCE
 }

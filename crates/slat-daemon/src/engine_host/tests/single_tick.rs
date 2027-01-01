@@ -126,7 +126,7 @@ fn floating_settle_is_a_cross_frame_state_machine_with_a_fake_time_deadline() {
     );
     assert_eq!(
         host.floating_settle_deadline(),
-        Some(t0 + Duration::from_millis(slat_platform_api::legacy::SETTLE_TIMEOUT_MILLIS))
+        Some(t0 + Duration::from_millis(slat_core::SETTLE_TIMEOUT_MILLIS))
     );
 
     let landed = Rect::new(
@@ -152,7 +152,7 @@ fn floating_settle_expires_at_its_deadline_without_blocking() {
     let _ = host.move_floating_by_at(t0, 24.0, 0.0);
     assert!(host.is_floating_geometry_settling());
 
-    host.on_tick_at(t0 + Duration::from_millis(slat_platform_api::legacy::SETTLE_TIMEOUT_MILLIS));
+    host.on_tick_at(t0 + Duration::from_millis(slat_core::SETTLE_TIMEOUT_MILLIS));
     assert!(
         !host.is_floating_geometry_settling(),
         "the settle state machine drops an unchanged write at its deadline"

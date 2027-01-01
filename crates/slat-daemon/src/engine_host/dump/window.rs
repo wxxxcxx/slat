@@ -1,4 +1,5 @@
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where

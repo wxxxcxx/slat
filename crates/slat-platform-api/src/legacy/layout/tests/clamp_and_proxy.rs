@@ -1,6 +1,7 @@
 use super::support::{fixture, run};
 use crate::legacy::layout::{
-    CLAMPED_RETRY_LIMIT, LayoutMemory, MismatchProgress, WindowTileState, evaluate_window_state,
+    CLAMPED_RETRY_LIMIT, LayoutMemory, LayoutMemoryExt, MismatchProgress, WindowTileState,
+    evaluate_window_state,
 };
 use crate::legacy::{LogicalWindowId, Point, Rect, SnapshotTarget, WindowLimits};
 use slat_core::LayoutConfig;
@@ -383,7 +384,7 @@ fn a_landed_proxy_restore_still_fades_the_resident_standin() {
     assert_eq!(fixture.standins.faded.borrow().as_slice(), &[(id, 500)]);
     assert!(fixture.standins.dismissals.borrow().contains(&id));
     assert!(matches!(
-        memory.last_applied.get(&id),
+        memory.applied(id),
         Some(crate::legacy::layout::LayoutEffect::PlaceRealWindow(_))
     ));
 }

@@ -223,7 +223,7 @@ where
             && let Some(applied) = self
                 .spaces
                 .layout_memory_for_space(space)
-                .and_then(|memory| memory.applied_effect(logical))
+                .and_then(|memory| memory.applied(logical))
         {
             self.appeared_write_confirmations.insert(
                 window_id,

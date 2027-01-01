@@ -41,13 +41,13 @@ pub(crate) fn e2e_floating_tree() -> bool {
 }
 
 #[cfg(debug_assertions)]
-pub(crate) fn e2e_geometry_outcomes() -> Vec<slat_platform_api::legacy::GeometryOutcome> {
+pub(crate) fn e2e_geometry_outcomes() -> Vec<slat_core::GeometryOutcome> {
     std::env::var("SLAT_E2E_FLOATING_GEOMETRY")
         .unwrap_or_default()
         .split(',')
         .filter_map(|word| match word.trim() {
-            "applied" => Some(slat_platform_api::legacy::GeometryOutcome::Applied),
-            "refused" => Some(slat_platform_api::legacy::GeometryOutcome::Refused),
+            "applied" => Some(slat_core::GeometryOutcome::Applied),
+            "refused" => Some(slat_core::GeometryOutcome::Refused),
             _ => None,
         })
         .collect()

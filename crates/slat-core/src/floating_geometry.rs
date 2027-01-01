@@ -1,6 +1,6 @@
 //! Pure geometry rules for move and resize commands.
 
-use crate::legacy::{FocusDirection, Rect};
+use crate::{FocusDirection, Rect};
 use std::fmt;
 
 pub const MOVE_STEP: f64 = 20.0;
@@ -186,7 +186,7 @@ mod tests {
         FloatingGeometry, GeometryOutcome, MOVE_STEP, RESIZE_STEP, SETTLE_POLL_INTERVAL_MILLIS,
         SETTLE_TIMEOUT_MILLIS,
     };
-    use crate::legacy::{FocusDirection, Rect};
+    use crate::{FocusDirection, Rect};
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
         Rect::new(x, y, width, height)

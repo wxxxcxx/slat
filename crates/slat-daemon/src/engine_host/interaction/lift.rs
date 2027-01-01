@@ -24,6 +24,7 @@
 
 use super::*;
 use crate::standin_host::{ParkingSuppressionOwner, StandInPresenterBridge};
+use slat_platform_api::legacy::LayoutMemoryExt;
 use slat_platform_api::legacy::{
     Point, Rect, SlotDragLiftSpec, StandInMode, WriteIntent, calculate_offscreen_rect,
     cover_transition,

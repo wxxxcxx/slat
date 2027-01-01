@@ -27,7 +27,7 @@ pub(super) fn target_origin_for_push(
     if !animation_enabled {
         return target_rect;
     }
-    cover_visible_frame(memory.last_applied.get(&target).copied(), target, standins)
+    cover_visible_frame(memory.applied(target), target, standins)
         .or_else(|| {
             target_previous_effect_frame
                 .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))

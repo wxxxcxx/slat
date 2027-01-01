@@ -1,6 +1,5 @@
-use super::super::{ContainerNode, ContainerTree, SplitOrientation};
-use crate::legacy::{FocusDirection, LogicalWindowId, NodeId, Rect};
-use slat_core::LayoutConfig;
+use super::super::{ContainerNode, ContainerTree};
+use crate::{FocusDirection, LayoutConfig, LogicalWindowId, NodeId, Rect, SplitOrientation};
 
 #[test]
 fn swapping_containers_moves_complete_disjoint_subtrees_by_slot() {

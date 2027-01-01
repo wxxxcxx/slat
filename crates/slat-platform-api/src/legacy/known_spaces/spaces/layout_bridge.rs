@@ -1,8 +1,9 @@
 use super::super::types::ActiveSpaceOutcome;
 use super::KnownSpaces;
+use crate::legacy::layout::{LayoutMemory, LayoutMemoryExt};
 use crate::legacy::{
-    ContainerTree, DiagnosticsReporting, LayoutMemory, LayoutPassReport, LogicalWindowId, Rect,
-    SpaceId, StandInPresenter, WindowReading, WindowWriting,
+    ContainerTree, DiagnosticsReporting, LayoutPassReport, LogicalWindowId, Rect, SpaceId,
+    StandInPresenter, WindowReading, WindowWriting,
 };
 
 impl KnownSpaces {

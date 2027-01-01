@@ -1,11 +1,10 @@
 use super::types::{MaximizeExit, MaximizeLayer, MaximizeState};
-use crate::legacy::floating::FloatingClassificationCache;
+use crate::legacy::layout::{LayoutMemory, LayoutMemoryExt};
 use crate::legacy::{
-    ContainerId, ContainerTree, FocusOwner, LayoutMemory, LogicalWindowId, Rect, SlotProfile,
-    WindowChain, WindowChainEntry, spine_tree,
+    ContainerId, ContainerTree, FocusOwner, LogicalWindowId, Rect, SlotProfile, WindowChain,
+    WindowChainEntry, spine_tree,
 };
-use slat_core::CoreFloatingLayer;
-use slat_core::LayoutConfig;
+use slat_core::{CoreFloatingLayer, FloatingClassificationCache, LayoutConfig};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One Known Space's complete engine state.

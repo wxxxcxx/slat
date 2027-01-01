@@ -1,7 +1,6 @@
 use super::super::ContainerTree;
 use super::support::config;
-use crate::legacy::{LogicalWindowId, Rect};
-use slat_core::{LayoutConfig, LayoutPadding};
+use crate::{LayoutConfig, LayoutPadding, LogicalWindowId, Rect};
 
 #[test]
 fn single_window_dwindle_occupies_the_padded_screen() {
@@ -127,7 +126,7 @@ fn zero_container_padding_makes_windows_touch_and_large_padding_clamps_to_zero()
     clamped.insert_dwindle(&[LogicalWindowId(101)], Rect::new(0.0, 0.0, 1000.0, 800.0));
     let layouts = clamped.compute_layout(Rect::new(0.0, 0.0, 1000.0, 800.0));
     let (_, rect) = layouts.into_iter().next().unwrap();
-    assert_eq!(rect.size, crate::legacy::Size::new(0.0, 0.0));
+    assert_eq!(rect.size, crate::Size::new(0.0, 0.0));
 }
 
 #[test]

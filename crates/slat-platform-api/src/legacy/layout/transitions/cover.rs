@@ -1,4 +1,3 @@
-use super::super::containment::calculate_offscreen_rect;
 use super::super::effect::LayoutEffect;
 use super::super::reconcile::report_error;
 use super::super::report::LayoutPassReport;
@@ -7,6 +6,7 @@ use crate::legacy::{
     StandInMode, StandInPresenter, WindowWriteError, WindowWriting, WriteIntent,
     ids::legacy_logical_to_surface,
 };
+use slat_core::calculate_offscreen_rect;
 
 /// The snapshot target a Transition cover registers for one face: its aspect
 /// ratio and capture size.

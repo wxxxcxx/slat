@@ -219,7 +219,7 @@ where
             .flatten()
             .is_some_and(|live| {
                 slat_platform_api::legacy::maximize_window_disposition(&live)
-                    == slat_platform_api::legacy::MaximizeWindowDisposition::LeaveVisible
+                    == slat_core::MaximizeWindowDisposition::LeaveVisible
             })
     }
 }

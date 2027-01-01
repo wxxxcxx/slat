@@ -173,7 +173,7 @@ pub fn preview_settled_targets(
     let mut entries = Vec::new();
     let mut fact_read_errors = 0usize;
     for &(window_id, container_rect) in targets {
-        let previous = memory.last_applied.get(&window_id).copied();
+        let previous = memory.applied(window_id);
         let pending_landing = memory.pending_landing(window_id);
 
         let live = match desktop.live_window(legacy_logical_to_surface(window_id)) {

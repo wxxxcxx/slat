@@ -1,8 +1,7 @@
 use super::state::KnownSpaceState;
 use super::types::MaximizeState;
-use crate::legacy::{
-    ContainerTree, FocusOwner, LayoutMemory, LogicalWindowId, SlotProfile, WindowChain,
-};
+use crate::legacy::layout::LayoutMemory;
+use crate::legacy::{ContainerTree, FocusOwner, LogicalWindowId, SlotProfile, WindowChain};
 use slat_core::CoreFloatingLayer;
 use slat_core::LayoutConfig;
 use std::collections::BTreeSet;

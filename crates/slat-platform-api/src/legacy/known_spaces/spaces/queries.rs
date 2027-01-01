@@ -1,6 +1,7 @@
 use super::super::state::KnownSpaceState;
 use super::super::types::{MaximizeExit, MaximizeState};
 use super::KnownSpaces;
+use crate::legacy::LayoutMemoryExt;
 use crate::legacy::{ContainerId, FocusOwner, LogicalWindowId, Rect, SpaceId};
 use std::collections::{BTreeMap, BTreeSet};
 

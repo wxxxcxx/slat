@@ -71,8 +71,7 @@ pub fn apply_maximize_exit_placements(
     let mut report = LayoutPassReport::default();
     let animation_enabled = crate::legacy::is_layout_animation_enabled(config);
     let max_rect = memory
-        .last_applied
-        .get(&target)
+        .applied(target)
         .map(|applied| applied.frame())
         .filter(|frame| slat_core::frame_is_visible(*frame, &[screen_bounds]))
         .unwrap_or_else(|| {
@@ -92,7 +91,7 @@ pub fn apply_maximize_exit_placements(
     for placement in placements {
         let window_id = placement.window_id;
         let effect = LayoutEffect::from_state(&placement.state);
-        let last_applied = memory.last_applied.get(&window_id).copied();
+        let last_applied = memory.applied(window_id);
         let from = last_applied.map(|applied| applied.frame());
         if window_id == target
             && let Some(flight) = exit_cover_flight(

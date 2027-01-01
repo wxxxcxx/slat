@@ -1,6 +1,5 @@
-use super::super::{ContainerNode, ContainerTree, SplitOrientation};
-use crate::legacy::{LogicalWindowId, NodeId};
-use slat_core::LayoutConfig;
+use super::super::{ContainerNode, ContainerTree};
+use crate::{LayoutConfig, LogicalWindowId, NodeId, SplitOrientation};
 
 #[test]
 fn orientation_flip_preserves_slot_ratios_children_and_focus_identity() {

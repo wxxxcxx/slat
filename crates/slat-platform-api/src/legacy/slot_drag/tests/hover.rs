@@ -2,10 +2,11 @@
 //! (ADR-0043 §5, ticket 142).
 
 use super::super::{SlotDragState, hovered_tiled_window};
+use crate::legacy::layout::LayoutMemory;
 use crate::legacy::{
-    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory,
-    LogicalWindowId, NodeId, Point, ProcessId, Rect, SlotDragContext, SlotProfile, SpaceId,
-    SplitOrientation, Window, WindowLayer,
+    ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LogicalWindowId, NodeId,
+    Point, ProcessId, Rect, SlotDragContext, SlotProfile, SpaceId, SplitOrientation, Window,
+    WindowLayer,
 };
 use slat_core::LayoutConfig;
 

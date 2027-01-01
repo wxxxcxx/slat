@@ -38,6 +38,7 @@ pub use commands::{
 };
 pub use effects::{Effect, Notification, NotificationLevel};
 pub use facts::{DisplaySpaces, WindowFacts, WindowOrigin, WorldFacts};
+pub(crate) use layout::MINIMUM_SIZE_SHRINK_SLACK;
 pub use layout::{
     CoreLayoutParams, DEFAULT_CONTAINER_PADDING, compute_placement, compute_slot_rects,
     directional_chain_neighbour, directional_chain_neighbour_with_wrapping,

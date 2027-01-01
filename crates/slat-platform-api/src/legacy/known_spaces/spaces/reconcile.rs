@@ -2,9 +2,9 @@ use super::super::types::{ActiveSpaceOutcome, LiveWindowReconcileOutcome};
 use super::KnownSpaces;
 use crate::legacy::{
     ContainerNode, FocusOwner, LiveWindow, LogicalWindowId, Rect, SlotProfile, SpaceId,
-    WindowChain, WindowChainEntry, WindowClass, WindowFacts, WindowLimits,
-    ids::legacy_surface_to_logical,
+    WindowChain, WindowChainEntry, WindowClass, WindowLimits, ids::legacy_surface_to_logical,
 };
+use slat_core::WindowClassificationFacts;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl KnownSpaces {
@@ -262,7 +262,7 @@ impl KnownSpaces {
                 restored_slot: None,
             };
         };
-        let facts = WindowFacts::from(live);
+        let facts = WindowClassificationFacts::from(live);
         let class = if let Some(rule_class) = rule_override {
             rule_class
         } else if state.user_floating.contains(&window_id) {

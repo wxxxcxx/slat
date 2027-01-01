@@ -1,7 +1,8 @@
-use super::super::{ContainerNode, ContainerTree, SplitOrientation};
+use super::super::{ContainerNode, ContainerTree};
 use super::support::focus_tree;
-use crate::legacy::{FocusDirection, LogicalWindowId, NodeId};
-use slat_core::{FocusWrapping, LayoutConfig};
+use crate::{
+    FocusDirection, FocusWrapping, LayoutConfig, LogicalWindowId, NodeId, SplitOrientation,
+};
 
 #[test]
 fn focus_parent_and_child_preserve_split_identity_and_mru_stack() {

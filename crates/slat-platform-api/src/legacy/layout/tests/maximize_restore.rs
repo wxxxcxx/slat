@@ -3,8 +3,8 @@
 
 use super::support::{Fixture, fixture};
 use crate::legacy::layout::{
-    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
-    apply_maximize_layout, maximize_target_rect,
+    LayoutEffect, LayoutMemory, LayoutMemoryExt, LayoutWindowReason, LayoutWindowStatus,
+    MaximizeExitPlacement, apply_maximize_layout, maximize_target_rect,
 };
 use crate::legacy::{LogicalWindowId, Rect, StandInContent, StandInPresenter, WindowLimits};
 use std::collections::BTreeMap;
@@ -113,8 +113,8 @@ fn maximize_entry_restores_a_proxy_target_and_hands_its_cover_to_the_landing_che
         "the placement replaces the proxy in the record"
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(expected))
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(expected))
     );
 }
 
@@ -302,8 +302,8 @@ fn maximize_entry_hands_a_refused_restore_to_the_cover_flight_endpoint() {
     );
     assert_eq!(report.standin_cover_flights.len(), 1);
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(maximize_rect(
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(maximize_rect(
             screen,
             &fixture.tree.config
         ))),
@@ -593,8 +593,8 @@ fn maximize_exit_flies_a_covered_targets_cover_to_its_restored_frame() {
         "the real window never animates its own restore: the cover flies"
     );
     assert_eq!(
-        memory.last_applied.get(&id),
-        Some(&LayoutEffect::PlaceRealWindow(target_return)),
+        memory.applied(id),
+        Some(LayoutEffect::PlaceRealWindow(target_return)),
         "the placement is recorded for the endpoint landing"
     );
     assert!(!memory.parks_real_window(id));

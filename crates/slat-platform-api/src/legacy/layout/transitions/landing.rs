@@ -1,5 +1,5 @@
 use super::super::effect::{LayoutEffect, finish_effect, prepare_effect};
-use super::super::reconcile::{LayoutMemory, emit_window_error, report_error};
+use super::super::reconcile::{LayoutMemory, LayoutMemoryExt, emit_window_error, report_error};
 use super::super::report::LayoutPassReport;
 use super::resident::{effect_landed, report_retained_standin};
 use crate::legacy::{

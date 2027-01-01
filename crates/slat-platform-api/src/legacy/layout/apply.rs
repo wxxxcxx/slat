@@ -3,7 +3,9 @@
 use super::effect::{
     LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, finish_effect, prepare_effect,
 };
-use super::reconcile::{LayoutMemory, report_clamped, report_error, report_frame_mismatch};
+use super::reconcile::{
+    LayoutMemory, LayoutMemoryExt, report_clamped, report_error, report_frame_mismatch,
+};
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
 use super::transitions::{
     FrameTransition, apply_proxy_placement, cover_and_park, report_retained_standin,

@@ -120,6 +120,40 @@ impl LayoutEffect {
     }
 }
 
+impl slat_core::LayoutRecord for LayoutEffect {
+    fn frame(self) -> Rect {
+        LayoutEffect::frame(self)
+    }
+
+    fn visible_rect(self) -> Option<Rect> {
+        self.flight_target()
+    }
+
+    fn hides_real_window(self) -> bool {
+        self.parks_real_window()
+    }
+
+    fn reanchor_offscreen(self, frame: Rect) -> Option<Self> {
+        match self {
+            Self::ParkedRealWindow { .. } => Some(Self::ParkedRealWindow {
+                offscreen_rect: frame,
+            }),
+            Self::SnapshotProxy {
+                proxy_rect,
+                target_aspect_ratio,
+                best_capture_size,
+                ..
+            } => Some(Self::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect: frame,
+                target_aspect_ratio,
+                best_capture_size,
+            }),
+            Self::PlaceRealWindow(_) => None,
+        }
+    }
+}
+
 pub(super) fn prepare_effect(
     window_id: LogicalWindowId,
     effect: LayoutEffect,
@@ -348,9 +382,9 @@ pub(super) fn unpark_arm(
     screen_bounds: Rect,
     corner: slat_core::OffscreenCorner,
 ) -> Option<Rect> {
-    effect.place_real_window().map(|frame| {
-        super::containment::calculate_offscreen_rect(frame.size, screen_bounds, corner)
-    })
+    effect
+        .place_real_window()
+        .map(|frame| slat_core::calculate_offscreen_rect(frame.size, screen_bounds, corner))
 }
 
 /// [`write_effect`] after the unpark arm: the park write, then the placement.

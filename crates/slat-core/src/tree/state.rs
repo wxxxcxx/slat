@@ -1,6 +1,5 @@
 use super::node::ContainerNode;
-use crate::legacy::{LogicalWindowId, NodeId, Rect};
-use slat_core::LayoutConfig;
+use crate::{LayoutConfig, LogicalWindowId, NodeId, Rect};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 

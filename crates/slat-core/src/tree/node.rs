@@ -1,5 +1,4 @@
-use crate::legacy::{LogicalWindowId, NodeId, Rect};
-pub use slat_core::SplitOrientation;
+use crate::{LogicalWindowId, NodeId, Rect, SplitOrientation};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]

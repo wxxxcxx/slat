@@ -360,7 +360,7 @@ where
             window_id,
             before,
             kind,
-            deadline: now + Duration::from_millis(slat_platform_api::legacy::SETTLE_TIMEOUT_MILLIS),
+            deadline: now + Duration::from_millis(slat_core::SETTLE_TIMEOUT_MILLIS),
         });
     }
 

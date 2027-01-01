@@ -4,14 +4,13 @@ mod plan;
 mod push_out;
 mod transition;
 
-use super::containment::calculate_offscreen_rect;
 use super::effect::{
     LayoutEffect, WriteNote, apply_effect, apply_effect_from_park, finish_effect, prepare_effect,
     write_effect, write_effect_from_park,
 };
 use super::reconcile::{
-    LayoutMemory, MismatchOutcome, MismatchReport, handle_mismatch, in_place, report_error,
-    report_standin_dismissal,
+    LayoutMemory, LayoutMemoryExt, MismatchOutcome, MismatchReport, handle_mismatch, in_place,
+    report_error, report_standin_dismissal,
 };
 use super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
@@ -24,7 +23,7 @@ use crate::legacy::{
     DiagnosticsReporting, LogicalWindowId, Rect, StandInPresenter, WindowReading, WindowWriting,
     ids::legacy_logical_to_surface,
 };
-use slat_core::LayoutConfig;
+use slat_core::{LayoutConfig, calculate_offscreen_rect};
 use std::collections::BTreeMap;
 
 pub use exit_placements::{MaximizeExitPlacement, apply_maximize_exit_placements};
@@ -111,7 +110,7 @@ pub fn apply_maximize_layout(
             }
         };
         if crate::legacy::maximize_window_disposition(&live)
-            == crate::legacy::MaximizeWindowDisposition::LeaveVisible
+            == slat_core::MaximizeWindowDisposition::LeaveVisible
         {
             report.window_results.push(LayoutWindowReport {
                 window_id: *window_id,
@@ -137,10 +136,7 @@ pub fn apply_maximize_layout(
             LayoutEffect::ParkedRealWindow { offscreen_rect },
         ));
     }
-    let target_previous_effect_frame = memory
-        .last_applied
-        .get(&target)
-        .map(|effect| effect.frame());
+    let target_previous_effect_frame = memory.applied(target).map(|effect| effect.frame());
     // The target leaves the ring uncovered so the Underlay's `maximized`
     // border is visible below it. `screen_bounds` still owns parking, the
     // visibility check and the returned frames.
@@ -182,7 +178,7 @@ pub fn apply_maximize_layout(
         } else {
             live_frames.get(&window_id).copied().flatten()
         };
-        let last_applied = memory.last_applied.get(&window_id).copied();
+        let last_applied = memory.applied(window_id);
         let transition = FrameTransition::instant(live_frame, effect.frame());
         let already_applied = last_applied == Some(effect);
 

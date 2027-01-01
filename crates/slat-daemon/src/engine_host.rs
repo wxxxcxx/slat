@@ -71,22 +71,24 @@ use crate::profile_store::SlotProfileStore;
 use crate::standin_host::{StandInHost, StandInHostPort, StandInPresenterBridge, StandInTeardown};
 use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
-use slat_core::{BackdropConfig, HotkeyCommand, KeyBinding, LayoutConfig, SpaceSwitchAnimation};
+use slat_core::{
+    BackdropConfig, FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, HotkeyCommand,
+    KeyBinding, LayoutConfig, SpaceSwitchAnimation,
+};
 use slat_engine::{ReconcileGate, ReconcileScheduler};
 use slat_platform_api::legacy::{
     BackdropCandidates, CloseWindowOutcome, ContainerId, ContainerMoveOutcome,
     ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
     DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget,
-    EngineCommand, EngineCommandResult, EngineFacts, FactValue, FloatingGeometry,
-    FloatingMoveOutcome, FocusDirection, FocusOwner, FrameAnimationSpec, FullscreenOutcome,
-    GeometryOutcome, KnownSpaces, LayoutPassReport, LayoutRatioAction, LayoutWindowStatus,
-    LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading,
-    PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication, RuleDecision,
-    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, StandInLanding, StandInWrite, SurfaceId, SystemEventObserving, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    EngineCommand, EngineCommandResult, EngineFacts, FactValue, FocusDirection, FocusOwner,
+    FrameAnimationSpec, FullscreenOutcome, KnownSpaces, LayoutPassReport, LayoutRatioAction,
+    LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving,
+    PointerReading, PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication,
+    RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState,
+    SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite, SurfaceId,
+    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
     WindowSpaceMoving, WindowWriteError, WindowWriting, WriteIntent, backdrop_surfaces,
     current_space_is_fullscreen, resolve_display_target, resolve_space_target,
     split_handle_placements,

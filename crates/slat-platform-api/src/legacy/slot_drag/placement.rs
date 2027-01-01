@@ -1,6 +1,7 @@
+use crate::legacy::layout::LayoutMemory;
 use crate::legacy::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, LogicalWindowId, Rect,
-    SlotProfile, SpaceId,
+    ContainerTree, FocusOwner, InteractionPresentationSpec, LogicalWindowId, Rect, SlotProfile,
+    SpaceId,
 };
 
 #[derive(Debug, Clone, PartialEq)]

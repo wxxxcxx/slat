@@ -1,4 +1,5 @@
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
 
 /// Who asked for a Window Activation. Neither path may move the user's Space:
 /// directional commands treat an invisible target as "no window found", and a

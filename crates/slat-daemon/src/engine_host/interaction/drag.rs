@@ -1,4 +1,10 @@
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
+
+type LayoutMemory = slat_core::LayoutMemory<
+    slat_platform_api::legacy::LayoutEffect,
+    slat_platform_api::legacy::WindowLimits,
+>;
 
 impl<D, W, G, S> EngineHost<D, W, G, S>
 where
@@ -120,7 +126,7 @@ where
         &mut self,
         display: &slat_platform_api::legacy::DisplayInfo,
         floating_ids: &[slat_platform_api::legacy::LogicalWindowId],
-        memory: &slat_platform_api::legacy::LayoutMemory,
+        memory: &LayoutMemory,
     ) -> Option<Vec<slat_platform_api::legacy::SlotDragWindowRect>> {
         // A mouse-down is not a reconcile pass, so no snapshot generation is
         // pinned for it. The window writes and Space events that precede a

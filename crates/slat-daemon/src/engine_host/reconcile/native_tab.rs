@@ -6,6 +6,7 @@
 //! chain order intact, and aligns the new surface to the existing slot target.
 
 use super::*;
+use slat_platform_api::legacy::LayoutMemoryExt;
 use slat_platform_api::legacy::{LogicalWindowId, SurfaceId};
 
 impl<D, W, G, S> EngineHost<D, W, G, S>

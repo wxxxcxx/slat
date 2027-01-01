@@ -3,8 +3,8 @@ use super::placement::{
     source_slot_placement,
 };
 use crate::legacy::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LogicalWindowId, Point, Rect,
-    SlotProfile, SpaceId,
+    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemoryExt, LogicalWindowId,
+    Point, Rect, SlotProfile, SpaceId,
 };
 
 #[derive(Debug, Clone, PartialEq)]

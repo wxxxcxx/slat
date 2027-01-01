@@ -1,5 +1,7 @@
 use super::support::{apply_interactive_layout, fixture, run};
-use crate::legacy::layout::{LayoutMemory, WindowTileState, evaluate_window_state};
+use crate::legacy::layout::{
+    LayoutMemory, LayoutMemoryExt, WindowTileState, evaluate_window_state,
+};
 use crate::legacy::{ContainerTree, LogicalWindowId, Rect, StandInContent, WindowLimits};
 use slat_core::{LayoutConfig, LayoutPadding};
 
@@ -82,12 +84,7 @@ fn proxy_to_real_reports_the_instant_transition() {
     );
     let mut memory = LayoutMemory::default();
     run(&mut fixture, &mut memory);
-    let previous = memory
-        .last_applied
-        .get(&id)
-        .copied()
-        .expect("proxy effect recorded")
-        .frame();
+    let previous = memory.applied(id).expect("proxy effect recorded").frame();
     fixture
         .state
         .borrow_mut()

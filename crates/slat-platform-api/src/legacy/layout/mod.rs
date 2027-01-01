@@ -13,9 +13,8 @@ mod tests;
 mod transitions;
 
 pub use containment::{
-    ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, WindowTileState, accommodates,
-    calculate_offscreen_rect, evaluate_window_state, evaluate_window_state_with_frame,
-    planned_window_write, rectangles_within_tolerance,
+    PlannedWindowWrite, WindowTileState, accommodates, evaluate_window_state,
+    evaluate_window_state_with_frame, planned_window_write,
 };
 pub use effect::{LayoutEffect, classify_settle_write_axes};
 #[cfg(test)]
@@ -30,9 +29,9 @@ pub use maximize::{
     maximize_target_rect, maximized_border_rect, plan_maximize_exit_placements,
     push_out_rect_for_sibling,
 };
-pub use reconcile::LayoutMemory;
 #[cfg(test)]
 use reconcile::{CLAMPED_RETRY_LIMIT, MismatchProgress};
+pub use reconcile::{LayoutMemory, LayoutMemoryExt};
 pub use report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
     StandInCoverFlight,
@@ -42,6 +41,9 @@ pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, previe
 pub use settled::{
     apply_settled_layout_with_transitions, apply_settled_preview_with_transitions,
     apply_settled_targets_with_transitions,
+};
+pub use slat_core::{
+    ORIGIN_TOLERANCE, SIZE_TOLERANCE, calculate_offscreen_rect, rectangles_within_tolerance,
 };
 pub use transitions::{
     FrameTransition, InterruptibleLayoutPresentation, TransitionInterruption, cover_transition,

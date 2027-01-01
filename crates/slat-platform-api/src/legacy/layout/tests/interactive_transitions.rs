@@ -122,7 +122,7 @@ fn the_interactive_transition_landing_writes_follow_windows_through() {
     assert_eq!(report.writes, 2, "the gesture's windows write through");
     let writes = fixture.state.borrow().writes.clone();
     for window_id in ids {
-        let target = memory.last_applied[&window_id].frame();
+        let target = memory.applied(window_id).unwrap().frame();
         assert!(
             writes.contains(&(window_id, target)),
             "the follow window was written to its new target"
@@ -239,7 +239,7 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
     assert!(begins.is_empty());
     assert_eq!(report.writes, 2);
     for window_id in ids {
-        let target = memory.last_applied[&window_id].frame();
+        let target = memory.applied(window_id).unwrap().frame();
         assert!(
             fixture.state.borrow().writes.contains(&(window_id, target)),
             "the real window is written to its new target"
