@@ -132,8 +132,7 @@ pub use slat_platform_api::{
     WriteAxes, WriteIntent, WriteKind,
 };
 pub use slot_drag::{
-    SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
-    hovered_tiled_window, visible_rect_difference,
+    SlotDragHandlePlacement, SlotDragStateExt, hovered_tiled_window, visible_rect_difference,
 };
 pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,

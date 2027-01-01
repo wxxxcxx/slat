@@ -6,10 +6,9 @@
 //! keeps the read (the WindowServer hit-test order) and the debounce (the
 //! reveal machine) on its side.
 
-use super::placement::handle_rect;
 use crate::legacy::{
-    ContainerTree, InteractionPresentationSpec, LogicalWindowId, Point, ProcessId, Rect, Window,
-    WindowLayer, ids::legacy_surface_to_logical,
+    ContainerTree, InteractionPresentationSpec, LogicalWindowId, Point, ProcessId, Rect, Size,
+    Window, WindowLayer, ids::legacy_surface_to_logical,
 };
 
 /// The tiled Slot the pointer hovers, or `None` when it hovers no tiled Slot.
@@ -53,7 +52,8 @@ pub fn hovered_tiled_window(
             .map(|(_, window_id)| *window_id);
     }
     let layouts = tree.compute_layout(screen_bounds);
-    let grip = presentation.slot_drag_handle;
+    let (hit_width, hit_height) = presentation.slot_drag_handle.hit_size;
+    let hit_size = Size::new(hit_width, hit_height);
     leaves
         .iter()
         .find(|(node_id, _)| {
@@ -61,7 +61,8 @@ pub fn hovered_tiled_window(
                 return false;
             };
             slot_rect.contains(point)
-                || handle_rect(*slot_rect, screen_bounds.origin.y, grip).contains(point)
+                || slat_core::handle_rect(*slot_rect, screen_bounds.origin.y, hit_size)
+                    .contains(point)
         })
         .map(|(_, window_id)| *window_id)
 }

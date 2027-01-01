@@ -102,9 +102,10 @@ where
         if debug {
             self.debug_pointer_stage("armed", origin, point, Some(space));
         }
+        let (hit_width, hit_height) = presentation.slot_drag_handle.hit_size;
         let slot_drag = SlotDragState::begin(
             point,
-            slat_platform_api::legacy::SlotDragContext {
+            slat_core::SlotDragContext {
                 space_id: space,
                 tree: &tree,
                 memory: &memory,
@@ -112,7 +113,7 @@ where
                 hovered_source: hovered,
                 profile: &profile,
                 screen_bounds: display.visible_frame,
-                presentation,
+                handle_hit_size: slat_core::Size::new(hit_width, hit_height),
                 windows_front_to_back: &windows_front_to_back,
             },
         )?;
@@ -127,7 +128,7 @@ where
         display: &slat_platform_api::legacy::DisplayInfo,
         floating_ids: &[slat_platform_api::legacy::LogicalWindowId],
         memory: &LayoutMemory,
-    ) -> Option<Vec<slat_platform_api::legacy::SlotDragWindowRect>> {
+    ) -> Option<Vec<slat_core::SlotDragWindowRect>> {
         // A mouse-down is not a reconcile pass, so no snapshot generation is
         // pinned for it. The window writes and Space events that precede a
         // press routinely invalidate the background AX snapshot, and a read in
@@ -168,7 +169,7 @@ where
             .filter(|window| window.layer == WindowLayer::Normal)
             .filter_map(|window| {
                 let logical = self.resolve_surface_unowned(window.id);
-                Some(slat_platform_api::legacy::SlotDragWindowRect {
+                Some(slat_core::SlotDragWindowRect {
                     window_id: logical,
                     rect: window.cg_bounds?,
                 })
@@ -184,7 +185,7 @@ where
             if let Some(rect) = memory.interaction_rect(*window_id) {
                 windows.insert(
                     0,
-                    slat_platform_api::legacy::SlotDragWindowRect {
+                    slat_core::SlotDragWindowRect {
                         window_id: *window_id,
                         rect,
                     },

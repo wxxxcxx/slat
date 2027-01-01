@@ -3,10 +3,11 @@ use super::DragGateProducer;
 use super::EngineDesktop;
 use super::EngineHost;
 use super::NativePress;
+use slat_core::{SlotDragState, SlotDragTarget};
 use slat_platform_api::legacy::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LogicalWindowId,
-    PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
-    WindowWriting, split_handle_at, split_handle_placements,
+    PointerCursor, PointerEvent, SlotDragStateExt, SpaceId, WindowLayer, WindowWriting,
+    split_handle_at, split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;

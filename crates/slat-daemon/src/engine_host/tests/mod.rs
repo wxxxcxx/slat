@@ -7,8 +7,8 @@ use crate::standin_host::{
     ParkingSuppressionOwner, SnapshotRuntime, StandInHost, StandInHostPorts,
 };
 use slat_core::{
-    FloatingMoveOutcome, GeometryOutcome, LayoutConfig, RescueOutcome, frame_is_visible,
-    is_offscreen,
+    FloatingMoveOutcome, GeometryOutcome, LayoutConfig, RescueOutcome, SlotDragState,
+    frame_is_visible, is_offscreen,
 };
 use slat_engine::{ManualReconcileOutcome, ReconcileGate};
 use slat_platform_api::legacy::LayoutMemoryExt;
@@ -22,7 +22,7 @@ use slat_platform_api::legacy::{
     MoveSpaceTarget, PassFacts, PassOrigin, PauseReason, Point, PointerCursor, PointerEvent,
     PointerOrigin, PointerReading, PointerWriting, PresentationBegin, PresentationDecision,
     ProcessId, Reach, ReadError, Rect, Rect as DomainRect, RuleAction, RuleApplication,
-    RuleDecision, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, SlotDragState, SnapshotTarget,
+    RuleDecision, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, SlotDragStateExt, SnapshotTarget,
     SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
     SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
     StandInControl, StandInControlCapabilities, StandInControlState, StandInControlsPresentation,

@@ -73,7 +73,7 @@ use focus::{FocusGuard, PointerSpaceRefusal};
 use overlay_reveal::{Gesture, OverlayReveal, RevealChange, RevealContext};
 use slat_core::{
     BackdropConfig, FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, HotkeyCommand,
-    KeyBinding, LayoutConfig, SpaceSwitchAnimation,
+    KeyBinding, LayoutConfig, SlotDragState, SpaceSwitchAnimation,
 };
 use slat_engine::{ReconcileGate, ReconcileScheduler};
 use slat_platform_api::legacy::{
@@ -84,7 +84,7 @@ use slat_platform_api::legacy::{
     FrameAnimationSpec, FullscreenOutcome, KnownSpaces, LayoutPassReport, LayoutRatioAction,
     LayoutWindowStatus, LogicalWindowId, MaximizeOutcome, PauseReason, PointerEventObserving,
     PointerReading, PointerWriting, ProcessId, QuitAppOutcome, Rect, RuleAction, RuleApplication,
-    RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState,
+    RuleDecision, RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragStateExt,
     SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
     SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite, SurfaceId,
     SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,

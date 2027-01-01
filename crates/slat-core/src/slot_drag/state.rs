@@ -1,10 +1,9 @@
 use super::placement::{
-    SlotDragContext, SlotDragHandlePlacement, SlotDragTarget, SlotDragWindowRect,
-    source_slot_placement,
+    SlotDragHandleGeometry, SlotDragTarget, SlotDragWindowRect, source_slot_placement,
 };
-use crate::legacy::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemoryExt, LogicalWindowId,
-    Point, Rect, SlotProfile, SpaceId,
+use crate::{
+    ContainerTree, FocusOwner, LayoutMemory, LayoutRecord, LogicalWindowId, Point, Rect, Size,
+    SlotProfile, SpaceId,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,8 +40,30 @@ fn source_window_of(
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotDragContext<'a, E: LayoutRecord = Rect, F = ()> {
+    pub space_id: SpaceId,
+    pub tree: &'a ContainerTree,
+    pub memory: &'a LayoutMemory<E, F>,
+    pub focus_owner: FocusOwner,
+    /// The tiled Slot the pointer hovers right now, when the daemon knows it.
+    /// The handle lives on the Slot the pointer points at, not on the focused
+    /// one, so a gesture starts from the hovered Slot and falls back to the
+    /// focus owner only when no hover target was resolved.
+    pub hovered_source: Option<LogicalWindowId>,
+    pub profile: &'a SlotProfile,
+    pub screen_bounds: Rect,
+    /// The handle's hit size, supplied by the caller from its presentation
+    /// spec: core never reads presentation values.
+    pub handle_hit_size: Size,
+    pub windows_front_to_back: &'a [SlotDragWindowRect],
+}
+
 impl SlotDragState {
-    pub fn begin(point: Point, context: SlotDragContext<'_>) -> Option<Self> {
+    pub fn begin<E: LayoutRecord, F>(
+        point: Point,
+        context: SlotDragContext<'_, E, F>,
+    ) -> Option<Self> {
         let layouts = context.tree.compute_layout(context.screen_bounds);
         let source_window =
             source_window_of(context.tree, context.hovered_source, context.focus_owner)?;
@@ -51,7 +72,7 @@ impl SlotDragState {
             source_window,
             &layouts,
             context.screen_bounds,
-            context.presentation,
+            context.handle_hit_size,
         )?;
         if !source.handle_rect.contains(point) {
             return None;
@@ -68,10 +89,7 @@ impl SlotDragState {
                     slot,
                     window_id: *window_id,
                     slot_rect,
-                    interaction_rect: context
-                        .memory
-                        .interaction_rect(*window_id)
-                        .unwrap_or(slot_rect),
+                    interaction_rect: context.memory.visible_rect(*window_id).unwrap_or(slot_rect),
                 })
             })
             .collect::<Vec<_>>();
@@ -85,7 +103,7 @@ impl SlotDragState {
                 slot_rect: source.slot_rect,
                 interaction_rect: context
                     .memory
-                    .interaction_rect(source.source_window)
+                    .visible_rect(source.source_window)
                     .unwrap_or(source.slot_rect),
             },
             chain: context.tree.all_window_ids(),
@@ -95,21 +113,14 @@ impl SlotDragState {
         })
     }
 
-    pub fn handle_placement(
-        space_id: SpaceId,
+    /// The pure handle geometry of the focused tiled Slot.
+    pub fn handle_geometry(
         tree: &ContainerTree,
         focus_owner: FocusOwner,
         screen_bounds: Rect,
-        presentation: InteractionPresentationSpec,
-    ) -> Option<SlotDragHandlePlacement> {
-        Self::handle_placement_for(
-            space_id,
-            tree,
-            None,
-            focus_owner,
-            screen_bounds,
-            presentation,
-        )
+        handle_hit_size: Size,
+    ) -> Option<SlotDragHandleGeometry> {
+        Self::handle_geometry_for(tree, None, focus_owner, screen_bounds, handle_hit_size)
     }
 
     /// Place the handle on the Slot under the pointer, falling back to the
@@ -120,30 +131,22 @@ impl SlotDragState {
     /// `focus_owner` because the handle belongs to the window the user points
     /// at (ADR-0043 §5): hovering a non-focused tiled window must show that
     /// window's handle without moving focus first.
-    pub fn handle_placement_for(
-        space_id: SpaceId,
+    pub fn handle_geometry_for(
         tree: &ContainerTree,
         hovered: Option<LogicalWindowId>,
         focus_owner: FocusOwner,
         screen_bounds: Rect,
-        presentation: InteractionPresentationSpec,
-    ) -> Option<SlotDragHandlePlacement> {
+        handle_hit_size: Size,
+    ) -> Option<SlotDragHandleGeometry> {
         let layouts = tree.compute_layout(screen_bounds);
         let source_window = source_window_of(tree, hovered, focus_owner)?;
-        let source =
-            source_slot_placement(tree, source_window, &layouts, screen_bounds, presentation)?;
-        Some(SlotDragHandlePlacement {
-            space_id,
-            source_slot: source.source_slot,
-            source_window: source.source_window,
-            slot_rect: source.slot_rect,
-            handle_rect: source.handle_rect,
-            // The raw geometry placement carries no occlusion knowledge; the
-            // daemon computes the difference and the reveal verdict before
-            // delivering it (ADR-0043 §2/§5).
-            visible_rects: Vec::new(),
-            revealed: false,
-        })
+        source_slot_placement(
+            tree,
+            source_window,
+            &layouts,
+            screen_bounds,
+            handle_hit_size,
+        )
     }
 
     pub fn source_window(&self) -> LogicalWindowId {

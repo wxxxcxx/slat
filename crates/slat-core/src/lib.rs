@@ -26,6 +26,7 @@ mod placement;
 mod protocol;
 mod restore;
 mod rules;
+mod slot_drag;
 mod space_lifecycle;
 mod space_switch;
 mod tree;
@@ -105,6 +106,10 @@ pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
     RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, TitlePattern,
     TitlePatternError, WindowRule,
+};
+pub use slot_drag::{
+    SlotDragContext, SlotDragHandleGeometry, SlotDragState, SlotDragTarget, SlotDragWindowRect,
+    handle_rect, source_slot_placement,
 };
 pub use space_lifecycle::{
     CreateSpaceOutcome, DestroySpaceOutcome, DestroySpaceTarget, MoveSpaceOutcome, MoveSpaceTarget,
