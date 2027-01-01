@@ -1,7 +1,5 @@
 use super::support::{apply_interactive_layout, fixture, run};
-use crate::legacy::layout::{
-    LayoutMemory, LayoutMemoryExt, WindowTileState, evaluate_window_state,
-};
+use crate::legacy::layout::{LayoutEffect, LayoutMemory, LayoutMemoryExt, evaluate_layout_effect};
 use crate::legacy::{ContainerTree, LogicalWindowId, Rect, StandInContent, WindowLimits};
 use slat_core::{LayoutConfig, LayoutPadding};
 
@@ -198,17 +196,19 @@ fn a_small_container_proxy_presents_snapshot_content_and_registers_capture() {
 
 #[test]
 fn best_capture_size_respects_minimums_and_container_ratio() {
-    let state = evaluate_window_state(
+    let state = evaluate_layout_effect(
         WindowLimits {
             min_width: Some(500.0),
             min_height: Some(400.0),
             ..WindowLimits::unconstrained()
         },
+        None,
         Rect::new(0.0, 0.0, 300.0, 200.0),
         Rect::new(0.0, 0.0, 1000.0, 800.0),
         &LayoutConfig::default(),
-    );
-    let WindowTileState::SnapshotProxy {
+    )
+    .0;
+    let LayoutEffect::SnapshotProxy {
         target_aspect_ratio,
         best_capture_size,
         ..

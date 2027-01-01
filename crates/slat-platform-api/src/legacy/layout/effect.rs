@@ -1,5 +1,4 @@
 use super::FrameTransition;
-use super::containment::WindowTileState;
 use super::reconcile::report_error;
 use super::report::LayoutPassReport;
 use crate::legacy::{
@@ -23,45 +22,6 @@ pub enum LayoutEffect {
 }
 
 impl LayoutEffect {
-    pub(super) fn to_state(self) -> WindowTileState {
-        match self {
-            Self::PlaceRealWindow(frame) => WindowTileState::Normal { frame },
-            Self::SnapshotProxy {
-                proxy_rect,
-                offscreen_rect,
-                target_aspect_ratio,
-                best_capture_size,
-            } => WindowTileState::SnapshotProxy {
-                proxy_rect,
-                offscreen_rect,
-                target_aspect_ratio,
-                best_capture_size,
-            },
-            Self::ParkedRealWindow { offscreen_rect } => WindowTileState::Normal {
-                frame: offscreen_rect,
-            },
-        }
-    }
-
-    pub(super) fn from_state(state: &WindowTileState) -> Self {
-        match state {
-            WindowTileState::Normal { frame } | WindowTileState::Centered { frame, .. } => {
-                Self::PlaceRealWindow(*frame)
-            }
-            WindowTileState::SnapshotProxy {
-                proxy_rect,
-                offscreen_rect,
-                target_aspect_ratio,
-                best_capture_size,
-            } => Self::SnapshotProxy {
-                proxy_rect: *proxy_rect,
-                offscreen_rect: *offscreen_rect,
-                target_aspect_ratio: *target_aspect_ratio,
-                best_capture_size: *best_capture_size,
-            },
-        }
-    }
-
     pub const fn frame(self) -> Rect {
         match self {
             Self::PlaceRealWindow(frame) => frame,

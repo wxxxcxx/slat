@@ -336,7 +336,7 @@ impl KnownSpaces {
     /// `limits` and `live_frame` come from a direct read of that window, so
     /// this answers while the whole-session snapshot generation is still
     /// invalidated. The target is the same `compute_layout` /
-    /// `evaluate_window_state_with_frame` decision a reconcile makes; the
+    /// `evaluate_layout_effect` decision a reconcile makes; the
     /// "already in place" test is the same tolerance rule, which is what makes
     /// the following settled pass skip the write instead of repeating it.
     pub fn planned_window_write(

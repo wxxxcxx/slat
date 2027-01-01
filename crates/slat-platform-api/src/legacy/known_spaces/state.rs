@@ -272,13 +272,13 @@ impl KnownSpaceState {
         // began. Only proxy presentation needs the remembered layout effect so
         // the stand-in can be recreated after exit.
         let target_return_state = target_was_proxy
-            .then(|| self.layout_memory.state_for_window(target))
+            .then(|| self.layout_memory.applied(target))
             .flatten();
         let parked_return_states = parked_return_frames
             .keys()
             .filter_map(|window_id| {
                 self.layout_memory
-                    .state_for_window(*window_id)
+                    .applied(*window_id)
                     .map(|state| (*window_id, state))
             })
             .collect();

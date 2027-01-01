@@ -7,7 +7,7 @@ use slat_core::{LayoutConfig, SlotDragState};
 use slat_platform_api::legacy::{
     ContainerId, ContainerNode, ContainerTree, InteractionPresentationSpec,
     SlotDragHandlePlacement, SlotDragStateExt, SpaceId, SplitHandlePlacement, SplitOrientation,
-    WindowId, WindowTileState, evaluate_window_state_with_frame,
+    WindowId, evaluate_placement_with_limits, placement_label,
 };
 
 /// The `layoutTransitionAnimation` value the probe's daemon config selects:
@@ -113,16 +113,16 @@ pub(super) struct SlotObservation {
     pub(super) window: WindowId,
     pub(super) slot_rect: Rect,
     pub(super) live_frame: Rect,
-    pub(super) state: WindowTileState,
+    pub(super) state: PlacementOutcome,
 }
 
 impl SlotObservation {
     pub(super) fn state_label(&self) -> &'static str {
-        self.state.label()
+        placement_label(self.state)
     }
 
     pub(super) fn is_real(&self) -> bool {
-        matches!(self.state, WindowTileState::Normal { .. })
+        matches!(self.state, PlacementOutcome::Normal { .. })
     }
 }
 
@@ -139,7 +139,6 @@ pub(super) fn observe_slot_states(
     let (_, tree) = container_tree_from_response(tree_response)?;
     let screen = display_for_tree(desktop, &tree)?.visible_frame;
     let layouts = tree.compute_layout(screen);
-    let config = LayoutConfig::default();
     let mut slots = Vec::with_capacity(chain.len());
     for (slot, window_id) in chain.iter().enumerate() {
         let Some((node_id, _)) = tree.find_leaf(as_logical(*window_id)) else {
@@ -160,7 +159,7 @@ pub(super) fn observe_slot_states(
         // that exists but will not answer is UNVERIFIED here, never a
         // fabricated degraded Slot.
         let live_frame = live_frame(desktop, *window_id, "Slot Drag Slot")?;
-        let state = read_slot_state(desktop, *window_id, live_frame, slot_rect, screen, &config)?;
+        let state = read_slot_state(desktop, *window_id, live_frame, slot_rect)?;
         slots.push(SlotObservation {
             slot,
             window: *window_id,
@@ -183,19 +182,15 @@ fn read_slot_state(
     window_id: WindowId,
     live_frame: Rect,
     slot_rect: Rect,
-    screen: Rect,
-    config: &LayoutConfig,
-) -> Result<WindowTileState, ProbeFailure> {
+) -> Result<PlacementOutcome, ProbeFailure> {
     let mut last_error = None;
     for attempt in 0..SLOT_LIMIT_ATTEMPTS {
         match desktop.size_limits(window_id) {
             Ok(limits) => {
-                return Ok(evaluate_window_state_with_frame(
+                return Ok(evaluate_placement_with_limits(
                     limits,
                     Some(live_frame),
                     slot_rect,
-                    screen,
-                    config,
                 ));
             }
             Err(error) => last_error = Some(error),

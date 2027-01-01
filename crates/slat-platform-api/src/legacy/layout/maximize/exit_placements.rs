@@ -1,7 +1,6 @@
 //! The Maximize exit plan: one window's restored presentation and the pass
 //! that applies it through the settled prepare/write/finish path.
 
-use super::super::containment::WindowTileState;
 use super::super::effect::{LayoutEffect, WriteNote, apply_effect, apply_effect_from_park};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::{
@@ -26,22 +25,19 @@ use slat_core::LayoutConfig;
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaximizeExitPlacement {
     pub window_id: LogicalWindowId,
-    pub state: WindowTileState,
+    pub state: LayoutEffect,
 }
 
 impl MaximizeExitPlacement {
     /// The frame this placement parks the real window at, or places it at.
     pub fn frame(&self) -> Rect {
-        self.state.target_frame()
+        self.state.frame()
     }
 
     /// Whether the real window is meant to be visible after this placement.
     /// A `SnapshotProxy` parks it offscreen behind a stand-in instead.
     pub fn is_visible_placement(&self) -> bool {
-        matches!(
-            self.state,
-            WindowTileState::Normal { .. } | WindowTileState::Centered { .. }
-        )
+        matches!(self.state, LayoutEffect::PlaceRealWindow(_))
     }
 }
 
@@ -84,13 +80,13 @@ pub fn apply_maximize_exit_placements(
     let target_slot_rect = placements
         .iter()
         .find(|placement| placement.window_id == target)
-        .map(|placement| LayoutEffect::from_state(&placement.state))
+        .map(|placement| placement.state)
         .and_then(|effect| effect.flight_target().or_else(|| Some(effect.frame())))
         .unwrap_or(max_rect);
 
     for placement in placements {
         let window_id = placement.window_id;
-        let effect = LayoutEffect::from_state(&placement.state);
+        let effect = placement.state;
         let last_applied = memory.applied(window_id);
         let from = last_applied.map(|applied| applied.frame());
         if window_id == target

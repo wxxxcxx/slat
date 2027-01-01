@@ -1,9 +1,9 @@
 use super::support::{fixture, fixture_for, run};
 use crate::legacy::layout::{
-    LayoutMemory, LayoutWindowReason, LayoutWindowStatus, WindowTileState, evaluate_window_state,
+    LayoutMemory, LayoutWindowReason, LayoutWindowStatus, evaluate_placement_with_limits,
 };
 use crate::legacy::{DiagnosticLevel, LogicalWindowId, Rect, WindowLimits};
-use slat_core::LayoutConfig;
+use slat_core::PlacementOutcome;
 
 #[test]
 fn an_unchanged_in_place_window_is_skipped_without_a_write() {
@@ -72,16 +72,11 @@ fn centered_state_clamps_only_the_window_not_the_container_geometry() {
     };
     let container = Rect::new(100.0, 100.0, 1000.0, 800.0);
 
-    let state = evaluate_window_state(
-        limits,
-        container,
-        Rect::new(0.0, 0.0, 1000.0, 800.0),
-        &LayoutConfig::default(),
-    );
+    let state = evaluate_placement_with_limits(limits, None, container);
 
     assert_eq!(
         state,
-        WindowTileState::Centered {
+        PlacementOutcome::Centered {
             frame: Rect::new(230.0, 200.0, 740.0, 600.0),
             container_rect: container,
         }
@@ -233,16 +228,11 @@ fn a_fixed_size_window_near_its_minimum_stays_real_and_centers_at_the_minimum() 
     };
     let container = Rect::new(100.0, 100.0, 352.5, 443.0);
 
-    let state = evaluate_window_state(
-        limits,
-        container,
-        Rect::new(0.0, 0.0, 1000.0, 800.0),
-        &LayoutConfig::default(),
-    );
+    let state = evaluate_placement_with_limits(limits, None, container);
 
     assert_eq!(
         state,
-        WindowTileState::Centered {
+        PlacementOutcome::Centered {
             frame: Rect::new(96.25, 100.0, 360.0, 443.0),
             container_rect: container,
         }

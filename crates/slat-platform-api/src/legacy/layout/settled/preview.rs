@@ -1,4 +1,4 @@
-use super::super::containment::evaluate_window_state_with_frame;
+use super::super::containment::evaluate_layout_effect;
 use super::super::effect::{LayoutEffect, classify_settle_write_axes, diff_fields};
 use super::super::reconcile::{LayoutMemory, MismatchProgress, emit_window_error, in_place};
 use super::super::report::LayoutWindowReason;
@@ -96,13 +96,14 @@ fn unavailable_fallback_effect(
     screen_bounds: Rect,
     config: &LayoutConfig,
 ) -> LayoutEffect {
-    LayoutEffect::from_state(&evaluate_window_state_with_frame(
+    evaluate_layout_effect(
         WindowLimits::unconstrained(),
         None,
         container_rect,
         screen_bounds,
         config,
-    ))
+    )
+    .0
 }
 
 fn settled_entry(
@@ -227,14 +228,8 @@ pub fn preview_settled_targets(
                     (WindowLimits::unconstrained(), None)
                 }
             };
-        let state = evaluate_window_state_with_frame(
-            limits,
-            live.frame,
-            container_rect,
-            screen_bounds,
-            config,
-        );
-        let effect = LayoutEffect::from_state(&state);
+        let (effect, state_label) =
+            evaluate_layout_effect(limits, live.frame, container_rect, screen_bounds, config);
         let already_applied = previous == Some(effect);
         // A window this engine wrote and the snapshot already claims in place
         // is exactly the window whose write the application may have silently
@@ -294,7 +289,7 @@ pub fn preview_settled_targets(
                 previous,
                 SettledDiffAction::SettleInPlace {
                     needs_standin_settle: !already_applied,
-                    state_label: state.label(),
+                    state_label,
                 },
             ));
             continue;

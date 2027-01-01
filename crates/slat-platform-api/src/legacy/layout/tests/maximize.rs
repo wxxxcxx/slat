@@ -1,7 +1,7 @@
 use super::support::{fixture, fixture_for};
 use crate::legacy::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, MaximizeExitPlacement,
-    WindowTileState, apply_maximize_exit_placements, apply_maximize_layout, maximize_target_rect,
+    apply_maximize_exit_placements, apply_maximize_layout, maximize_target_rect,
 };
 use crate::legacy::{ContainerTree, LogicalWindowId, Rect, WindowLimits};
 use slat_core::{LayoutConfig, LayoutPadding};
@@ -521,15 +521,11 @@ fn maximize_exit_animates_the_restored_target_and_keeps_parked_neighbours_instan
     let placements = [
         MaximizeExitPlacement {
             window_id: ids[0],
-            state: WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(target_return),
         },
         MaximizeExitPlacement {
             window_id: ids[1],
-            state: WindowTileState::Normal {
-                frame: Rect::new(500.0, 400.0, 640.0, 480.0),
-            },
+            state: LayoutEffect::PlaceRealWindow(Rect::new(500.0, 400.0, 640.0, 480.0)),
         },
     ];
     let report = apply_maximize_exit_placements(
@@ -623,9 +619,7 @@ fn maximize_exit_writes_instantly_when_animation_is_disabled() {
 
         let placements = [MaximizeExitPlacement {
             window_id: ids[0],
-            state: WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(target_return),
         }];
         let _report = apply_maximize_exit_placements(
             ids[0],
@@ -716,15 +710,11 @@ fn maximize_exit_keeps_a_neighbour_instant_even_when_its_remembered_leg_is_visib
     let placements = [
         MaximizeExitPlacement {
             window_id: ids[0],
-            state: WindowTileState::Normal {
-                frame: target_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(target_return),
         },
         MaximizeExitPlacement {
             window_id: ids[1],
-            state: WindowTileState::Normal {
-                frame: neighbour_return,
-            },
+            state: LayoutEffect::PlaceRealWindow(neighbour_return),
         },
     ];
     let report = apply_maximize_exit_placements(

@@ -13,8 +13,8 @@ mod tests;
 mod transitions;
 
 pub use containment::{
-    PlannedWindowWrite, WindowTileState, accommodates, evaluate_window_state,
-    evaluate_window_state_with_frame, planned_window_write,
+    PlannedWindowWrite, accommodates, evaluate_layout_effect, evaluate_placement_with_limits,
+    layout_effect_from_placement, placement_label, planned_window_write,
 };
 pub use effect::{LayoutEffect, classify_settle_write_axes};
 #[cfg(test)]

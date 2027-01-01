@@ -1,8 +1,9 @@
 use super::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
 };
-use crate::legacy::{LogicalWindowId, Rect, SpaceId, WindowTileState, evaluate_window_state};
-use slat_core::{LayoutConfig, LayoutPadding};
+use crate::legacy::layout::{evaluate_layout_effect, evaluate_placement_with_limits};
+use crate::legacy::{LayoutEffect, LogicalWindowId, Rect, SpaceId};
+use slat_core::{LayoutConfig, LayoutPadding, PlacementOutcome};
 
 fn config() -> LayoutConfig {
     LayoutConfig {
@@ -152,18 +153,18 @@ fn the_default_three_slot_chain_only_tiles_helpers_between_200_and_550_pt() {
         max_height_known: true,
     };
     assert_eq!(
-        evaluate_window_state(helper(200.0), third, bounds, &layout_config),
-        WindowTileState::Normal { frame: third }
+        evaluate_placement_with_limits(helper(200.0), None, third),
+        PlacementOutcome::Normal { frame: third }
     );
     assert!(matches!(
-        evaluate_window_state(helper(550.0), third, bounds, &layout_config),
-        WindowTileState::SnapshotProxy { .. }
+        evaluate_layout_effect(helper(550.0), None, third, bounds, &layout_config).0,
+        LayoutEffect::SnapshotProxy { .. }
     ));
     // The first Slot alone exceeds the helper's default maximum, so the
     // fixture has to remove it rather than rely on the focused Slot.
     assert!(matches!(
-        evaluate_window_state(helper(200.0), first, bounds, &layout_config),
-        WindowTileState::Centered { .. }
+        evaluate_placement_with_limits(helper(200.0), None, first),
+        PlacementOutcome::Centered { .. }
     ));
     let relaxed = crate::legacy::WindowLimits {
         max_width: Some(10_000.0),
@@ -171,16 +172,16 @@ fn the_default_three_slot_chain_only_tiles_helpers_between_200_and_550_pt() {
         ..helper(200.0)
     };
     assert_eq!(
-        evaluate_window_state(relaxed, first, bounds, &layout_config),
-        WindowTileState::Normal { frame: first }
+        evaluate_placement_with_limits(relaxed, None, first),
+        PlacementOutcome::Normal { frame: first }
     );
     assert_eq!(
-        evaluate_window_state(relaxed, second, bounds, &layout_config),
-        WindowTileState::Normal { frame: second }
+        evaluate_placement_with_limits(relaxed, None, second),
+        PlacementOutcome::Normal { frame: second }
     );
     assert_eq!(
-        evaluate_window_state(relaxed, third, bounds, &layout_config),
-        WindowTileState::Normal { frame: third }
+        evaluate_placement_with_limits(relaxed, None, third),
+        PlacementOutcome::Normal { frame: third }
     );
 }
 

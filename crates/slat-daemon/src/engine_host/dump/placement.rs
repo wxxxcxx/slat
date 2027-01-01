@@ -1,6 +1,4 @@
 use super::*;
-use slat_platform_api::legacy::LayoutMemoryExt;
-
 type LayoutMemory = slat_core::LayoutMemory<
     slat_platform_api::legacy::LayoutEffect,
     slat_platform_api::legacy::WindowLimits,
@@ -379,21 +377,10 @@ where
                         DumpWindowPlacement {
                             slot: None,
                             layer: slat_ipc::DumpLayer::Floating,
-                            layout: view.layout_memory().state_for_window(*window_id).map(
-                                |state| match state {
-                                    slat_platform_api::legacy::WindowTileState::Normal {
-                                        frame,
-                                    }
-                                    | slat_platform_api::legacy::WindowTileState::Centered {
-                                        frame,
-                                        ..
-                                    } => frame,
-                                    slat_platform_api::legacy::WindowTileState::SnapshotProxy {
-                                        proxy_rect,
-                                        ..
-                                    } => proxy_rect,
-                                },
-                            ),
+                            layout: view
+                                .layout_memory()
+                                .applied(*window_id)
+                                .and_then(|effect| effect.flight_target()),
                             real_bounds: window_bounds.get(&surface).copied(),
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,
